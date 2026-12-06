@@ -8,6 +8,9 @@ all in one sidebar panel, no YAML.**
 
 🇩🇪 [Deutsche Anleitung](README.de.md)
 
+▶️ **[Watch the explainer video (2 min, English)](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-en.mp4)** ·
+[German version](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-de.mp4)
+
 ## Features
 
 | | |
