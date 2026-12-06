@@ -7,8 +7,11 @@ alles in einem Seitenleisten-Panel, ohne YAML.**
 
 🇬🇧 [English version](README.md)
 
-▶️ **[Erklärvideo ansehen (2 Min., Deutsch)](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-de.mp4)** ·
-[Englische Version](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-en.mp4)
+### ▶️ Erklärvideo (2 Min.)
+
+https://github.com/user-attachments/assets/f194e18e-92c0-436e-81bd-2c7b00ebca3a
+
+🇬🇧 [Englische Version des Videos](https://github.com/user-attachments/assets/e8fad7b1-152b-48b4-a12e-e2aabf6a2b79)
 
 ## Funktionen
 
