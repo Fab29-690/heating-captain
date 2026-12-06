@@ -1,0 +1,32 @@
+set_mode:
+  fields:
+    mode:
+      required: true
+      selector:
+        select:
+          options:
+            - auto
+            - manual
+          translation_key: mode
+    area_id:
+      selector:
+        area:
+          multiple: true
+    zone:
+      example: Kinderbereich
+      selector:
+        text:
+          multiple: true
+set_profile:
+  fields:
+    profile:
+      required: true
+      example: Urlaub
+      selector:
+        text:
+    zone:
+      example: Wohnbereich
+      selector:
+        text:
+          multiple: true
+refresh:

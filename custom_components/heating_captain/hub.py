@@ -1,0 +1,1433 @@
+"""Heating Captain hub: stores the configuration and drives the thermostats."""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timedelta
+import logging
+import math
+import re
+from typing import Any
+
+from homeassistant.components.climate import (
+    ATTR_HVAC_MODES,
+    DOMAIN as CLIMATE_DOMAIN,
+    SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_TEMPERATURE,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_TEMPERATURE,
+    EVENT_HOMEASSISTANT_STARTED,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_call_later,
+    async_track_state_change_event,
+    async_track_time_change,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import logic
+from . import rules as rules_mod
+from .const import (
+    DEFAULT_NAMES,
+    DEFAULT_PROFILES,
+    DEFAULT_SCHEDULES,
+    DEFAULT_SETTINGS,
+    DEFAULT_ZONES,
+    FALLBACK_SCHEDULE,
+    LANGUAGES,
+    OPERATIONS,
+    SEASONS,
+    ENERGY_TYPES,
+    FLOW_COMPONENTS,
+    HEATING_TYPES,
+    PRESENCE_DOMAINS,
+    CIRCUIT_ENTITY_KEYS,
+    CIRCUIT_TYPES,
+    METER_KINDS,
+    PRESETS,
+    WINDOW_ACTIONS,
+    MODE_AUTO,
+    MODE_MANUAL,
+    SIGNAL_UPDATED,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+OPEN_STATES = ("on", "open", "opening", "true")
+
+
+def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in km."""
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _slug(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", text.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")).strip("_")
+    return slug or "profil"
+
+
+class HeatingHub:
+    """Holds the stored data and applies schedules to climate entities."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self.data: dict[str, Any] = {}
+        # entity_id -> command Heating Captain last sent: ("heat"|"cool", °C), ("off", None) or ("pause", None)
+        self._applied: dict[str, tuple] = {}
+        # entity_id -> why the sent value differs from the plan ("window", "away", "cool" …)
+        self._reason: dict[str, str | None] = {}
+        self._season_auto = "heat"
+        self._watch_unsub = None
+        self._applied_at: dict[str, datetime] = {}
+        self._unsubs: list = []
+        self._known_rooms: frozenset[str] = frozenset()
+        self._known_zones: frozenset[str] = frozenset()
+        # 1.8: last truth of each rule trigger (None until primed), offline thermostats, HA users
+        self._rule_last: dict[str, bool | None] = {}
+        self._rules_primed = False
+        self._offline: set[str] | None = None
+        self._users: list[dict[str, Any]] = []
+
+    # ------------------------------------------------------------------ setup
+
+    async def async_setup(self) -> None:
+        stored = await self._store.async_load() or {}
+        self.data = {
+            "global_mode": stored.get("global_mode", MODE_AUTO),
+            "active_profile": stored.get("active_profile", DEFAULT_PROFILES[0]["id"]),
+            "profiles": stored.get("profiles") or [{**p, "name": self._local_name(p["id"], p["name"])} for p in DEFAULT_PROFILES],
+            "settings": {**DEFAULT_SETTINGS, **stored.get("settings", {})},
+            "rooms": stored.get("rooms", {}),
+            "thermostats": stored.get("thermostats", {}),
+            "zones": stored.get("zones"),
+            "rules": stored.get("rules", []),
+            "events": stored.get("events", []),
+            "users": stored.get("users", {}),
+            "override": stored.get("override"),
+        }
+        self.data["settings"]["presets"] = {**PRESETS, **(self.data["settings"].get("presets") or {})}
+        if self.data["zones"] is None:
+            self.data["zones"] = self._default_zones()
+        if self.data["active_profile"] not in self.profile_ids:
+            self.data["active_profile"] = self.profile_ids[0]
+        self._sync_thermostats()
+        self._known_rooms = frozenset(self.rooms_with_thermostats())
+        self._known_zones = frozenset(self.zones_with_thermostats())
+        await self._async_save()
+        await self.async_refresh_users()
+
+        self._unsubs.append(async_track_time_change(self.hass, self._on_minute, second=5))
+        if self.hass.state is CoreState.running:
+            self._unsubs.append(async_call_later(self.hass, 10, self._on_start))
+        else:
+            self._unsubs.append(
+                self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_start)
+            )
+        self._unsubs.append(
+            self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_change)
+        )
+        for event_type in (ar.EVENT_AREA_REGISTRY_UPDATED, fr.EVENT_FLOOR_REGISTRY_UPDATED):
+            self._unsubs.append(self.hass.bus.async_listen(event_type, self._on_layout_change))
+        self._watch_entities()
+
+    async def async_unload(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._watch_unsub:
+            self._watch_unsub()
+            self._watch_unsub = None
+
+    # ------------------------------------------------- windows & presence watch
+
+    def watched_entities(self) -> set[str]:
+        """Window sensors and persons whose changes must be acted on quickly."""
+        ids: set[str] = set()
+        for cfg in self.data["thermostats"].values():
+            ids |= set(cfg.get("windows") or [])
+        for zone in self.data["zones"]:
+            ids |= set(zone.get("windows") or [])
+        if self.settings.get("presence_enabled") or any(r["trigger"]["type"].startswith("presence") for r in self.data.get("rules", [])):
+            ids |= set(self.settings.get("presence_persons") or [])
+        ids |= rules_mod.rule_entities(self.data.get("rules", []))
+        return ids
+
+    @callback
+    def _watch_entities(self) -> None:
+        if self._watch_unsub:
+            self._watch_unsub()
+            self._watch_unsub = None
+        ids = sorted(self.watched_entities())
+        if ids:
+            self._watch_unsub = async_track_state_change_event(self.hass, ids, self._on_watched_change)
+
+    @callback
+    def _on_watched_change(self, event: Event) -> None:
+        """A window or a person changed: react now and again once the delay has passed."""
+        self.hass.async_create_task(self.async_evaluate_rules())
+        self.hass.async_create_task(self.async_evaluate())
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        entity_id = str(event.data.get("entity_id", ""))
+        if entity_id.startswith("person."):
+            delay = int(self.settings.get("presence_delay") or 0) * 60
+        else:
+            delay = int(self.settings.get("window_delay") or 0)
+        if delay > 0:
+            async def _later(_now: datetime) -> None:
+                await self.async_evaluate_rules()
+                await self.async_evaluate()
+                async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+            self._unsubs.append(async_call_later(self.hass, delay + 2, _later))
+
+    async def _on_start(self, _event: Event | datetime | None = None) -> None:
+        await self.async_evaluate_rules()
+        await self.async_evaluate(force=True)
+
+    async def _on_minute(self, _now: datetime) -> None:
+        await self.async_evaluate_rules()
+        await self.async_evaluate()
+        self._check_offline()
+
+    @callback
+    def _on_registry_change(self, event: Event) -> None:
+        if str(event.data.get(ATTR_ENTITY_ID, "")).startswith(f"{CLIMATE_DOMAIN}."):
+            if self._sync_thermostats():
+                self.hass.async_create_task(self._async_changed(structure=True))
+
+    @callback
+    def _on_layout_change(self, _event: Event) -> None:
+        """Rooms or floors changed in Home Assistant: push a fresh snapshot."""
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    # ------------------------------------------------------------- properties
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        return self.data["settings"]
+
+    @property
+    def profile_ids(self) -> list[str]:
+        return [p["id"] for p in self.data["profiles"]]
+
+    def profile_name(self, profile_id: str | None) -> str | None:
+        return next((p["name"] for p in self.data["profiles"] if p["id"] == profile_id), None)
+
+    def climate_entities(self) -> list[str]:
+        """All climate entities: registry entries (not disabled) plus state-only ones."""
+        registry = er.async_get(self.hass)
+        ids = {
+            e.entity_id
+            for e in registry.entities.values()
+            if e.domain == CLIMATE_DOMAIN and e.disabled_by is None
+        }
+        ids |= set(self.hass.states.async_entity_ids(CLIMATE_DOMAIN))
+        return sorted(ids)
+
+    def ha_area(self, entity_id: str) -> str | None:
+        """Area from Home Assistant: entity area, else its device's area."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None:
+            return None
+        if entry.area_id:
+            return entry.area_id
+        if entry.device_id and (device := dr.async_get(self.hass).async_get(entry.device_id)):
+            return device.area_id
+        return None
+
+    def area_of(self, entity_id: str) -> str | None:
+        """Effective room: Heating Captain override, else Home Assistant's area."""
+        override = self.data["thermostats"].get(entity_id, {}).get("area_id")
+        if override and ar.async_get(self.hass).async_get_area(override):
+            return override
+        return self.ha_area(entity_id)
+
+    def rooms_with_thermostats(self) -> set[str]:
+        return {
+            area
+            for eid, cfg in self.data["thermostats"].items()
+            if cfg.get("enabled", True) and (area := self.area_of(eid))
+        }
+
+    # ------------------------------------------------------------------ zones
+
+    def _local_name(self, key: str, german: str) -> str:
+        """Default name in the Home Assistant language (only used when creating defaults)."""
+        lang = (self.hass.config.language or "de").split("-")[0].lower()
+        return DEFAULT_NAMES.get(lang, DEFAULT_NAMES["en"] if lang != "de" else {}).get(key, german)
+
+    def _default_zones(self) -> list[dict[str, Any]]:
+        """Kinder-, Wohn- und Schlafbereich; rooms pre-assigned by their name."""
+        zones = [{"id": z["id"], "name": self._local_name(z["id"], z["name"]), "icon": z["icon"], "areas": []} for z in DEFAULT_ZONES]
+        for area in ar.async_get(self.hass).async_list_areas():
+            name = area.name.lower()
+            for zone, spec in zip(zones, DEFAULT_ZONES):
+                if any(word in name for word in spec["match"]):
+                    zone["areas"].append(area.id)
+                    break
+        return zones
+
+    @property
+    def zone_ids(self) -> list[str]:
+        return [z["id"] for z in self.data["zones"]]
+
+    def zone(self, zone_id: str) -> dict[str, Any] | None:
+        """Find a zone by id or (case-insensitive) name."""
+        for z in self.data["zones"]:
+            if z["id"] == zone_id or z["name"].lower() == str(zone_id).lower():
+                return z
+        return None
+
+    def zone_of(self, area_id: str | None) -> str | None:
+        return next((z["id"] for z in self.data["zones"] if area_id and area_id in z["areas"]), None)
+
+    def zone_rooms(self, zone_id: str) -> list[str]:
+        """Rooms of a zone that currently have a thermostat."""
+        zone = self.zone(zone_id)
+        rooms = self.rooms_with_thermostats()
+        return [a for a in (zone["areas"] if zone else []) if a in rooms]
+
+    def zones_with_thermostats(self) -> set[str]:
+        return {z["id"] for z in self.data["zones"] if self.zone_rooms(z["id"])}
+
+    def zone_mode(self, zone_id: str) -> str | None:
+        """auto / manual, "mixed" when the rooms differ, None without rooms."""
+        modes = {self.room_mode(a) for a in self.zone_rooms(zone_id)}
+        if not modes:
+            return None
+        return modes.pop() if len(modes) == 1 else "mixed"
+
+    def zone_profile(self, zone_id: str) -> str | None:
+        """Profile shared by every room of the zone (None = mixed / none)."""
+        profiles = {self.data["rooms"].get(a, {}).get("profile") for a in self.zone_rooms(zone_id)}
+        return profiles.pop() if len(profiles) == 1 else "mixed" if profiles else None
+
+    def room_mode(self, area_id: str | None) -> str:
+        if not area_id:
+            return self.data["rooms"].get("_none", {}).get("mode", MODE_AUTO)
+        return self.data["rooms"].get(area_id, {}).get("mode", MODE_AUTO)
+
+    def room_profile(self, area_id: str | None) -> str:
+        override = self.data["rooms"].get(area_id or "_none", {}).get("profile")
+        return override if override in self.profile_ids else self.data["active_profile"]
+
+    def room_cfg(self, area_id: str | None) -> dict[str, Any]:
+        return self.data["rooms"].get(area_id or "_none", {})
+
+    def room_boost(self, area_id: str | None, now: datetime | None = None) -> dict[str, Any] | None:
+        """Active boost of a room ({temp, until}) or None."""
+        boost = self.room_cfg(area_id).get("boost")
+        if not boost:
+            return None
+        until = dt_util.parse_datetime(str(boost.get("until") or ""))
+        if until is None or until <= (now or dt_util.now()):
+            return None
+        return {"temp": float(boost["temp"]), "until": until.isoformat()}
+
+    def effective_mode(self, entity_id: str) -> str:
+        if self.data["global_mode"] == MODE_MANUAL:
+            return MODE_MANUAL
+        return self.room_mode(self.area_of(entity_id))
+
+    # -------------------------------------------------- season / window / presence
+
+    def outdoor_temperature(self) -> float | None:
+        entity_id = self.settings.get("outdoor_entity")
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None:
+            return None
+        try:
+            if entity_id.startswith("weather."):
+                return float(state.attributes.get("temperature"))
+            return float(state.state)
+        except (TypeError, ValueError):
+            return None
+
+    def season(self) -> str:
+        """Effective season: "heat" or "cool"."""
+        s = self.settings
+        if s.get("operation") != "heat_cool":
+            return "heat"
+        if s.get("season") in ("heat", "cool"):
+            return s["season"]
+        out = self.outdoor_temperature()
+        if out is not None:
+            if out >= float(s.get("season_cool_above", 22.0)):
+                self._season_auto = "cool"
+            elif out <= float(s.get("season_heat_below", 16.0)):
+                self._season_auto = "heat"
+        return self._season_auto
+
+    def window_sensors(self, entity_id: str) -> list[str]:
+        own = list(self.data["thermostats"].get(entity_id, {}).get("windows") or [])
+        zone = self.zone(self.zone_of(self.area_of(entity_id)) or "")
+        return list(dict.fromkeys(own + list((zone or {}).get("windows") or [])))
+
+    def window_action(self, entity_id: str) -> str:
+        """Bereich override, else the global choice."""
+        zone = self.zone(self.zone_of(self.area_of(entity_id)) or "")
+        own = (zone or {}).get("window_action") or ""
+        return own if own in WINDOW_ACTIONS else self.settings.get("window_action", "lower")
+
+    def window_state(self, entity_id: str, now: datetime | None = None) -> str | None:
+        """None = all closed, "open" = open long enough, "opening" = open but delay running."""
+        now = now or dt_util.now()
+        delay = int(self.settings.get("window_delay") or 0)
+        result = None
+        for sensor in self.window_sensors(entity_id):
+            st = self.hass.states.get(sensor)
+            if st is None or str(st.state).lower() not in OPEN_STATES:
+                continue
+            if (now - st.last_changed).total_seconds() >= delay:
+                return "open"
+            result = "opening"
+        return result
+
+    def presence(self, now: datetime | None = None) -> dict[str, Any]:
+        """Who is home; away = nobody home (or near) for longer than the delay."""
+        now = now or dt_util.now()
+        s = self.settings
+        persons = []
+        home = False
+        last_change = None
+        radius = float(s.get("presence_return_km") or 0)
+        for pid in s.get("presence_persons") or []:
+            st = self.hass.states.get(pid)
+            if st is None:
+                continue
+            state = str(st.state)
+            low = state.lower()
+            near = low in ("home", "on", "true", "anwesend", "present")
+            if pid.startswith(("zone.", "sensor.")):
+                try:
+                    near = float(state) > 0
+                except ValueError:
+                    pass
+            dist = None
+            lat, lon = st.attributes.get("latitude"), st.attributes.get("longitude")
+            if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+                dist = round(_distance_km(self.hass.config.latitude, self.hass.config.longitude, lat, lon), 1)
+                if radius > 0 and dist <= radius:
+                    near = True
+            home = home or near
+            last_change = max(last_change, st.last_changed) if last_change else st.last_changed
+            persons.append({"entity_id": pid, "name": st.attributes.get("friendly_name", pid), "state": state, "near": near, "distance": dist})
+        enabled = bool(s.get("presence_enabled")) and bool(persons)
+        away = False
+        pending = False
+        if enabled and not home:
+            delay = int(s.get("presence_delay") or 0) * 60
+            if last_change is None or (now - last_change).total_seconds() >= delay:
+                away = True
+            else:
+                pending = True
+        return {"enabled": enabled, "away": away, "pending": pending, "persons": persons}
+
+    def _presence_applies(self, entity_id: str) -> bool:
+        zone = self.zone(self.zone_of(self.area_of(entity_id)) or "")
+        return zone is None or zone.get("presence", True)
+
+    def desired(self, entity_id: str, state, now: datetime, presence: dict | None = None) -> tuple[tuple | None, str | None]:
+        """What Heating Captain wants the thermostat to do now, and why."""
+        cfg = self.data["thermostats"].get(entity_id, {})
+        s = self.settings
+        modes = state.attributes.get(ATTR_HVAC_MODES) or []
+        presence = presence if presence is not None else self.presence(now)
+        away = presence["away"] and self._presence_applies(entity_id)
+        action = self.window_action(entity_id)
+        window = action != "none" and self.window_state(entity_id, now) == "open"
+        area = self.area_of(entity_id)
+        room = self.room_cfg(area)
+        if room.get("off"):
+            return ("off", None), "room_off"
+        if self.season() == "cool":
+            if not cfg.get("cooling", True) or "cool" not in modes:
+                return None, "no_cool"
+            temp = float(cfg.get("cool_temp") or s.get("cool_temp", 24.0))
+            reason = "cool"
+            if away:
+                temp, reason = max(temp, float(s.get("presence_cool_temp", 28.0))), "away"
+            if window:
+                return (("off", None) if "off" in modes else ("pause", None)), "window"
+            return ("cool", round(temp, 2)), reason
+        target = logic.target_at(self.week_for(entity_id, self.room_profile(self.area_of(entity_id))), now)
+        if target is None:
+            return None, None
+        value = round(target + float(cfg.get("offset", 0.0)), 2)
+        reason = None
+        if room.get("min_temp") is not None:
+            value = max(value, float(room["min_temp"]))
+        if room.get("max_temp") is not None:
+            value = min(value, float(room["max_temp"]))
+        override = self.override_temp(now)
+        if override is not None:
+            value, reason = override, "override"
+            if room.get("min_temp") is not None:
+                value = max(value, float(room["min_temp"]))
+        boost = self.room_boost(area, now)
+        if boost is not None:
+            value, reason, away = boost["temp"], "boost", False
+        if away and value > float(s.get("presence_temp", 17.0)):
+            value, reason = float(s.get("presence_temp", 17.0)), "away"
+        if window:
+            if action == "pause":
+                return ("pause", None), "window"
+            if action == "off" and "off" in modes:
+                return ("off", None), "window"
+            return ("heat", float(s.get("window_temp", 12.0))), "window"
+        return ("heat", value), reason
+
+    def week_for(self, entity_id: str, profile_id: str) -> dict[str, list[dict]]:
+        schedules = self.data["thermostats"].get(entity_id, {}).get("schedules", {})
+        return schedules.get(profile_id) or schedules.get(self.profile_ids[0]) or FALLBACK_SCHEDULE
+
+    def status(self, entity_id: str, now: datetime | None = None) -> dict[str, Any]:
+        now = now or dt_util.now()
+        area = self.area_of(entity_id)
+        profile = self.room_profile(area)
+        week = self.week_for(entity_id, profile)
+        cfg = self.data["thermostats"].get(entity_id, {})
+        return {
+            "entity_id": entity_id,
+            "area_id": area,
+            "enabled": cfg.get("enabled", True),
+            "mode": self.effective_mode(entity_id),
+            "profile": profile,
+            "target": logic.target_at(week, now),
+            "next": logic.next_change(week, now),
+            "applied": (self._applied.get(entity_id) or (None, None))[1],
+            "command": (self._applied.get(entity_id) or (None,))[0],
+            "reason": self._reason.get(entity_id),
+            "offset": float(cfg.get("offset", 0.0)),
+            "windows": list(cfg.get("windows") or []),
+            "window_state": self.window_state(entity_id, now),
+            "window_action": self.window_action(entity_id),
+            "cooling": bool(cfg.get("cooling", True)),
+            "cool_temp": cfg.get("cool_temp"),
+            "valve_entity": cfg.get("valve_entity") or "",
+        }
+
+    # ---------------------------------------------------------------- engine
+
+    def _sync_thermostats(self) -> bool:
+        """Create a config (with default schedules) for every new climate entity."""
+        changed = False
+        for entity_id in self.climate_entities():
+            if entity_id in self.data["thermostats"]:
+                continue
+            self.data["thermostats"][entity_id] = {
+                "enabled": True,
+                "area_id": None,
+                "schedules": {
+                    pid: copy.deepcopy(DEFAULT_SCHEDULES.get(pid, FALLBACK_SCHEDULE))
+                    for pid in self.profile_ids
+                },
+            }
+            changed = True
+        return changed
+
+    async def async_evaluate(self, force: bool = False, only: set[str] | None = None) -> None:
+        """Send the scheduled temperature to every thermostat in Automatik."""
+        now = dt_util.now()
+        resend = int(self.settings.get("resend_minutes") or 0)
+        presence = self.presence(now)
+        for entity_id, cfg in list(self.data["thermostats"].items()):
+            if only is not None and entity_id not in only:
+                continue
+            if not cfg.get("enabled", True) or self.effective_mode(entity_id) != MODE_AUTO:
+                continue
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                continue
+            cmd, reason = self.desired(entity_id, state, now, presence)
+            self._reason[entity_id] = reason
+            if cmd is None:
+                continue
+            last = self._applied.get(entity_id)
+            due_resend = (
+                resend > 0
+                and cmd[0] != "pause"
+                and entity_id in self._applied_at
+                and (now - self._applied_at[entity_id]).total_seconds() >= resend * 60
+            )
+            if not force and last == cmd and not due_resend:
+                continue
+            if cmd[0] == "pause":
+                # Window open with action "pause": send nothing until it is closed again.
+                self._applied[entity_id] = cmd
+                continue
+            await self._async_apply(entity_id, state, cmd)
+
+    async def _async_apply(self, entity_id: str, state, cmd: tuple) -> None:
+        mode, value = cmd
+        hvac_modes = state.attributes.get(ATTR_HVAC_MODES) or []
+        try:
+            if mode == "off" and "off" not in hvac_modes:
+                # Thermostats without "off" (e.g. Homematic IP): lowest setpoint instead.
+                lo = state.attributes.get("min_temp")
+                mode, value = "heat", float(lo) if isinstance(lo, (int, float)) else 5.0
+            if mode == "off":
+                if state.state != "off":
+                    await self.hass.services.async_call(
+                        CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, {ATTR_ENTITY_ID: entity_id, "hvac_mode": "off"}, blocking=True
+                    )
+            else:
+                lo = state.attributes.get("min_temp")
+                hi = state.attributes.get("max_temp")
+                if isinstance(lo, (int, float)):
+                    value = max(value, float(lo))
+                if isinstance(hi, (int, float)):
+                    value = min(value, float(hi))
+                if mode == "cool":
+                    # Only switch if the thermostat knows "cool"; otherwise the system switches
+                    # (e.g. Homematic IP heating/cooling on the access point) and we just send the setpoint.
+                    target = "cool" if "cool" in hvac_modes else state.state
+                    switch = "cool" in hvac_modes and state.state != "cool"
+                else:
+                    # Back from "off"/"cool", or force "heat" so the thermostat's own schedule stays out.
+                    target = "heat"
+                    switch = "heat" in hvac_modes and (
+                        state.state in ("off", "cool") or (self.settings.get("force_heat_mode") and state.state != "heat")
+                    )
+                    if not switch and "heat" not in hvac_modes:
+                        target = state.state
+                    elif not switch and not self.settings.get("force_heat_mode"):
+                        target = state.state
+                if switch:
+                    await self.hass.services.async_call(
+                        CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, {ATTR_ENTITY_ID: entity_id, "hvac_mode": target}, blocking=True
+                    )
+                if switch or state.attributes.get(ATTR_TEMPERATURE) != value or state.state != target:
+                    await self.hass.services.async_call(
+                        CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: value}, blocking=True
+                    )
+            self._applied[entity_id] = cmd
+            self._applied_at[entity_id] = dt_util.now()
+            _LOGGER.debug("%s -> %s %s", entity_id, mode, value)
+        except Exception:  # noqa: BLE001 - one broken thermostat must not stop the others
+            _LOGGER.warning("Heating Captain could not set %s to %s %s", entity_id, mode, value, exc_info=True)
+
+    async def _async_hand_back(self, entity_ids: list[str]) -> None:
+        """Room/global went to Manuell: optionally return control to the thermostat's own schedule."""
+        for entity_id in entity_ids:
+            self._applied.pop(entity_id, None)
+            if not self.settings.get("restore_auto_on_manual"):
+                continue
+            state = self.hass.states.get(entity_id)
+            if state and "auto" in (state.attributes.get(ATTR_HVAC_MODES) or []) and state.state != "auto":
+                try:
+                    await self.hass.services.async_call(
+                        CLIMATE_DOMAIN,
+                        SERVICE_SET_HVAC_MODE,
+                        {ATTR_ENTITY_ID: entity_id, "hvac_mode": "auto"},
+                        blocking=True,
+                    )
+                except Exception:  # noqa: BLE001
+                    _LOGGER.warning("Could not set %s back to auto", entity_id, exc_info=True)
+
+    # ------------------------------------------------------------- mutations
+
+    async def _async_save(self) -> None:
+        await self._store.async_save(self.data)
+
+    async def _async_changed(self, structure: bool = False, reevaluate: set[str] | None = None) -> None:
+        await self._async_save()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        if reevaluate:
+            for eid in reevaluate:
+                self._applied.pop(eid, None)
+            await self.async_evaluate(force=True, only=reevaluate)
+        rooms = frozenset(self.rooms_with_thermostats())
+        zones = frozenset(self.zones_with_thermostats())
+        if structure and (rooms != self._known_rooms or zones != self._known_zones):
+            # Room and zone switches are entities: reload so they appear/disappear.
+            self._known_rooms = rooms
+            self._known_zones = zones
+            self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
+    def _entities_in(self, area_id: str | None) -> list[str]:
+        return [e for e in self.data["thermostats"] if self.area_of(e) == area_id]
+
+    async def async_set_global_mode(self, mode: str) -> None:
+        if mode not in (MODE_AUTO, MODE_MANUAL) or mode == self.data["global_mode"]:
+            return
+        self.data["global_mode"] = mode
+        everything = set(self.data["thermostats"])
+        if mode == MODE_MANUAL:
+            await self._async_hand_back(list(everything))
+            await self._async_changed()
+        else:
+            await self._async_changed(reevaluate=everything)
+
+    async def async_set_room_mode(self, area_id: str | None, mode: str) -> None:
+        if mode not in (MODE_AUTO, MODE_MANUAL):
+            raise ValueError(mode)
+        key = area_id or "_none"
+        self.data["rooms"].setdefault(key, {})["mode"] = mode
+        entities = self._entities_in(area_id)
+        if mode == MODE_MANUAL:
+            await self._async_hand_back(entities)
+            await self._async_changed()
+        else:
+            await self._async_changed(reevaluate=set(entities))
+
+    async def async_save_room_options(self, area_id: str | None, changes: dict[str, Any]) -> None:
+        """Per-room options: off, min/max temperature, boost (minutes, 0 = stop)."""
+        key = area_id or "_none"
+        room = self.data["rooms"].setdefault(key, {})
+        if "off" in changes:
+            room["off"] = bool(changes["off"])
+        for limit in ("min_temp", "max_temp"):
+            if limit in changes:
+                value = changes[limit]
+                if value in (None, ""):
+                    room.pop(limit, None)
+                else:
+                    value = round(float(value), 1)
+                    if not 5.0 <= value <= 30.0:
+                        raise ValueError(limit)
+                    room[limit] = value
+        if room.get("min_temp") is not None and room.get("max_temp") is not None and room["min_temp"] > room["max_temp"]:
+            raise ValueError("min_temp")
+        if "boost_minutes" in changes:
+            minutes = int(changes["boost_minutes"] or 0)
+            if minutes <= 0:
+                room.pop("boost", None)
+            else:
+                if minutes > 24 * 60:
+                    raise ValueError("boost_minutes")
+                temp = changes.get("boost_temp")
+                temp = round(float(temp if temp not in (None, "") else self.settings.get("boost_temp", 24.0)), 1)
+                if not 5.0 <= temp <= 30.0:
+                    raise ValueError("boost_temp")
+                room["boost"] = {"temp": temp, "until": (dt_util.now() + timedelta(minutes=minutes)).isoformat()}
+        await self._async_changed(reevaluate=set(self._entities_in(area_id)))
+
+    async def async_set_room_profile(self, area_id: str | None, profile_id: str | None) -> None:
+        if profile_id and profile_id not in self.profile_ids:
+            raise ValueError(profile_id)
+        self.data["rooms"].setdefault(area_id or "_none", {})["profile"] = profile_id or None
+        await self._async_changed(reevaluate=set(self._entities_in(area_id)))
+
+    async def async_set_active_profile(self, profile_id: str) -> None:
+        if profile_id not in self.profile_ids:
+            # also accept the display name
+            match = next((p["id"] for p in self.data["profiles"] if p["name"].lower() == str(profile_id).lower()), None)
+            if match is None:
+                raise ValueError(profile_id)
+            profile_id = match
+        self.data["active_profile"] = profile_id
+        await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    async def async_save_profile(self, profile_id: str | None, name: str, icon: str | None, copy_from: str | None) -> str:
+        name = name.strip()
+        if not name:
+            raise ValueError("name")
+        if profile_id:
+            prof = next((p for p in self.data["profiles"] if p["id"] == profile_id), None)
+            if prof is None:
+                raise ValueError(profile_id)
+            prof["name"] = name
+            if icon:
+                prof["icon"] = icon
+            await self._async_changed()
+            return profile_id
+        new_id = base = _slug(name)
+        n = 2
+        while new_id in self.profile_ids:
+            new_id = f"{base}_{n}"
+            n += 1
+        self.data["profiles"].append({"id": new_id, "name": name, "icon": icon or "mdi:thermometer"})
+        source = copy_from if copy_from in self.profile_ids else self.data["active_profile"]
+        for cfg in self.data["thermostats"].values():
+            scheds = cfg.setdefault("schedules", {})
+            scheds[new_id] = copy.deepcopy(scheds.get(source) or FALLBACK_SCHEDULE)
+        await self._async_changed()
+        return new_id
+
+    async def async_delete_profile(self, profile_id: str) -> None:
+        if profile_id not in self.profile_ids or len(self.profile_ids) <= 1:
+            raise ValueError("cannot delete")
+        self.data["profiles"] = [p for p in self.data["profiles"] if p["id"] != profile_id]
+        for cfg in self.data["thermostats"].values():
+            cfg.get("schedules", {}).pop(profile_id, None)
+        for room in self.data["rooms"].values():
+            if room.get("profile") == profile_id:
+                room["profile"] = None
+        if self.data["active_profile"] == profile_id:
+            self.data["active_profile"] = self.profile_ids[0]
+        await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    async def async_save_thermostat(self, entity_id: str, changes: dict[str, Any]) -> None:
+        cfg = self.data["thermostats"].get(entity_id)
+        if cfg is None:
+            raise ValueError(entity_id)
+        s = self.settings
+        structure = False
+        if "enabled" in changes:
+            cfg["enabled"] = bool(changes["enabled"])
+            structure = True
+        if "area_id" in changes:
+            area = changes["area_id"] or None
+            if area and not ar.async_get(self.hass).async_get_area(area):
+                raise ValueError(area)
+            cfg["area_id"] = area
+            structure = True
+        if "offset" in changes:
+            offset = round(float(changes["offset"] or 0.0), 1)
+            if not -5.0 <= offset <= 5.0:
+                raise ValueError("offset")
+            cfg["offset"] = offset
+            self._applied.pop(entity_id, None)
+        if "windows" in changes:
+            cfg["windows"] = self._clean_entities(changes["windows"], ("binary_sensor", "input_boolean", "switch", "cover", "sensor"))
+            self._watch_entities()
+        if "cooling" in changes:
+            cfg["cooling"] = bool(changes["cooling"])
+        if "cool_temp" in changes:
+            value = changes["cool_temp"]
+            cfg["cool_temp"] = None if value in (None, "") else round(float(value), 1)
+            if cfg["cool_temp"] is not None and not 16.0 <= cfg["cool_temp"] <= 32.0:
+                raise ValueError("cool_temp")
+        if "valve_entity" in changes:
+            valve = str(changes["valve_entity"] or "").strip()
+            if valve and valve.split(".")[0] not in ("sensor", "number", "binary_sensor", "valve", "input_number", "switch"):
+                raise ValueError(valve)
+            cfg["valve_entity"] = valve
+        if "schedules" in changes:
+            for pid, week in (changes["schedules"] or {}).items():
+                if pid not in self.profile_ids:
+                    raise ValueError(pid)
+                cfg.setdefault("schedules", {})[pid] = logic.clean_week(week, s["min_temp"], s["max_temp"], s["step"])
+        await self._async_changed(structure=structure, reevaluate={entity_id})
+
+    @staticmethod
+    def _clean_entities(values: Any, domains: tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        for value in values or []:
+            value = str(value).strip()
+            if not value:
+                continue
+            if value.split(".")[0] not in domains:
+                raise ValueError(value)
+            if value not in out:
+                out.append(value)
+        return out
+
+    async def async_save_zone_options(self, zone_id: str, changes: dict[str, Any]) -> None:
+        """Window sensors and presence opt-out for a whole Bereich."""
+        zone = next((z for z in self.data["zones"] if z["id"] == zone_id), None)
+        if zone is None:
+            raise ValueError(zone_id)
+        if "windows" in changes:
+            zone["windows"] = self._clean_entities(changes["windows"], ("binary_sensor", "input_boolean", "switch", "cover", "sensor"))
+            self._watch_entities()
+        if "presence" in changes:
+            zone["presence"] = bool(changes["presence"])
+        if "window_action" in changes:
+            action = changes["window_action"] or ""
+            if action and action not in WINDOW_ACTIONS:
+                raise ValueError(action)
+            zone["window_action"] = action
+        entities = {e for a in zone["areas"] for e in self._entities_in(a)}
+        await self._async_changed(reevaluate=entities)
+
+    async def async_set_season(self, season: str) -> None:
+        """Heizen / Kühlen / Automatisch – switches cooling on if needed."""
+        if season not in SEASONS:
+            match = {"heizen": "heat", "kühlen": "cool", "kuehlen": "cool", "automatisch": "auto"}.get(str(season).lower())
+            if match is None:
+                raise ValueError(season)
+            season = match
+        self.data["settings"]["season"] = season
+        if season != "heat":
+            self.data["settings"]["operation"] = "heat_cool"
+        await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    async def async_set_presence_enabled(self, enabled: bool) -> None:
+        self.data["settings"]["presence_enabled"] = bool(enabled)
+        self._watch_entities()
+        await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    async def async_copy_schedule(self, source: str, targets: list[str], profile_id: str | None) -> None:
+        src = self.data["thermostats"].get(source)
+        if src is None:
+            raise ValueError(source)
+        pids = [profile_id] if profile_id else self.profile_ids
+        for target in targets:
+            if target == source or target not in self.data["thermostats"]:
+                continue
+            scheds = self.data["thermostats"][target].setdefault("schedules", {})
+            for pid in pids:
+                scheds[pid] = copy.deepcopy(self.week_for(source, pid))
+        await self._async_changed(reevaluate=set(targets))
+
+    async def async_set_zone_mode(self, zone_id: str, mode: str) -> None:
+        zone = self.zone(zone_id)
+        if zone is None or mode not in (MODE_AUTO, MODE_MANUAL):
+            raise ValueError(zone_id)
+        entities: list[str] = []
+        for area in zone["areas"]:
+            self.data["rooms"].setdefault(area, {})["mode"] = mode
+            entities += self._entities_in(area)
+        if mode == MODE_MANUAL:
+            await self._async_hand_back(entities)
+            await self._async_changed()
+        else:
+            await self._async_changed(reevaluate=set(entities))
+
+    async def async_set_zone_profile(self, zone_id: str, profile_id: str | None) -> None:
+        zone = self.zone(zone_id)
+        if zone is None:
+            raise ValueError(zone_id)
+        if profile_id and profile_id not in self.profile_ids:
+            match = next((p["id"] for p in self.data["profiles"] if p["name"].lower() == str(profile_id).lower()), None)
+            if match is None:
+                raise ValueError(profile_id)
+            profile_id = match
+        entities: set[str] = set()
+        for area in zone["areas"]:
+            self.data["rooms"].setdefault(area, {})["profile"] = profile_id or None
+            entities |= set(self._entities_in(area))
+        await self._async_changed(reevaluate=entities)
+
+    async def async_save_zone(self, zone_id: str | None, name: str, icon: str | None, areas: list[str] | None) -> str:
+        name = name.strip()
+        if not name:
+            raise ValueError("name")
+        registry = ar.async_get(self.hass)
+        if areas is not None:
+            for area in areas:
+                if not registry.async_get_area(area):
+                    raise ValueError(area)
+        if zone_id:
+            zone = next((z for z in self.data["zones"] if z["id"] == zone_id), None)
+            if zone is None:
+                raise ValueError(zone_id)
+        else:
+            new_id = base = _slug(name)
+            n = 2
+            while new_id in self.zone_ids:
+                new_id = f"{base}_{n}"
+                n += 1
+            zone = {"id": new_id, "name": name, "icon": icon or "mdi:home-group", "areas": []}
+            self.data["zones"].append(zone)
+        zone["name"] = name
+        if icon:
+            zone["icon"] = icon
+        if areas is not None:
+            chosen = list(dict.fromkeys(areas))
+            # A room belongs to one zone only.
+            for other in self.data["zones"]:
+                if other is not zone:
+                    other["areas"] = [a for a in other["areas"] if a not in chosen]
+            zone["areas"] = chosen
+        await self._async_changed(structure=True)
+        return zone["id"]
+
+    async def async_delete_zone(self, zone_id: str) -> None:
+        if zone_id not in self.zone_ids:
+            raise ValueError(zone_id)
+        self.data["zones"] = [z for z in self.data["zones"] if z["id"] != zone_id]
+        await self._async_changed(structure=True)
+
+    async def async_move_zone(self, zone_id: str, offset: int) -> None:
+        ids = self.zone_ids
+        if zone_id not in ids:
+            raise ValueError(zone_id)
+        i = ids.index(zone_id)
+        j = max(0, min(len(ids) - 1, i + offset))
+        zones = self.data["zones"]
+        zones.insert(j, zones.pop(i))
+        await self._async_changed()
+
+    async def async_set_area_floor(self, area_id: str, floor_id: str | None) -> None:
+        """Assign a room to a floor – written to Home Assistant's own area registry."""
+        areas = ar.async_get(self.hass)
+        if not areas.async_get_area(area_id):
+            raise ValueError(area_id)
+        if floor_id and not fr.async_get(self.hass).async_get_floor(floor_id):
+            raise ValueError(floor_id)
+        areas.async_update(area_id, floor_id=floor_id or None)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_create_floor(self, name: str, level: int | None, icon: str | None) -> str:
+        """Create a floor in Home Assistant (Erdgeschoss, Obergeschoss …)."""
+        floor = fr.async_get(self.hass).async_create(name.strip(), level=level, icon=icon or None)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        return floor.floor_id
+
+    async def async_update_floor(self, floor_id: str, name: str | None, level: int | None, icon: str | None) -> None:
+        floors = fr.async_get(self.hass)
+        if not floors.async_get_floor(floor_id):
+            raise ValueError(floor_id)
+        changes: dict[str, Any] = {"level": level}
+        if name:
+            changes["name"] = name.strip()
+        if icon is not None:
+            changes["icon"] = icon or None
+        floors.async_update(floor_id, **changes)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_save_settings(self, changes: dict[str, Any]) -> None:
+        merged = {**self.settings}
+        for key in DEFAULT_SETTINGS:
+            if key not in changes:
+                continue
+            value = changes[key]
+            default = DEFAULT_SETTINGS[key]
+            if isinstance(default, bool):
+                value = bool(value)
+            elif isinstance(default, str):
+                value = "" if value is None else str(value).strip()
+            elif key == "circuits":
+                value = self._clean_circuits(value)
+            elif key == "energy_meters":
+                value = self._clean_meters(value)
+            elif isinstance(default, list):
+                value = [str(v) for v in (value or [])]
+            elif isinstance(default, dict):
+                if not isinstance(value, dict):
+                    raise ValueError(key)
+                value = self._clean_dashboard(value) if key == "dashboard" else dict(value)
+            else:
+                value = type(default)(value)
+            merged[key] = value
+        if merged["min_temp"] >= merged["max_temp"] or merged["step"] <= 0:
+            raise ValueError("settings")
+        if merged["operation"] not in OPERATIONS or merged["season"] not in SEASONS or merged["window_action"] not in WINDOW_ACTIONS:
+            raise ValueError("settings")
+        if merged["season_heat_below"] >= merged["season_cool_above"]:
+            raise ValueError("season")
+        presets = {}
+        for key, value in {**PRESETS, **(merged.get("presets") or {})}.items():
+            if key not in PRESETS:
+                raise ValueError(key)
+            value = round(float(value), 1)
+            if not 5.0 <= value <= 30.0:
+                raise ValueError(key)
+            presets[key] = value
+        merged["presets"] = presets
+        if not 5.0 <= merged["boost_temp"] <= 30.0 or not 5 <= merged["boost_minutes"] <= 24 * 60:
+            raise ValueError("boost")
+        merged["presence_persons"] = self._clean_entities(merged["presence_persons"], PRESENCE_DOMAINS)
+        if merged["flow_energy_type"] not in ENERGY_TYPES:
+            raise ValueError(merged["flow_energy_type"])
+        if merged["flow_heating_type"] not in HEATING_TYPES:
+            raise ValueError(merged["flow_heating_type"])
+        comps = {}
+        for key, entity in (merged["flow_components"] or {}).items():
+            if key not in FLOW_COMPONENTS or not isinstance(entity, str):
+                raise ValueError(key)
+            if entity:
+                if "." not in entity:
+                    raise ValueError(entity)
+                comps[key] = entity
+        merged["flow_components"] = comps
+        for key in [k for k in DEFAULT_SETTINGS if k.startswith("flow_") and k.endswith("_entity")]:
+            if merged[key] and "." not in merged[key]:
+                raise ValueError(merged[key])
+        outdoor = merged["outdoor_entity"]
+        if outdoor and outdoor.split(".")[0] not in ("weather", "sensor", "input_number"):
+            raise ValueError(outdoor)
+        if merged["language"] not in LANGUAGES:
+            raise ValueError(merged["language"])
+        merged["energy_price"] = round(float(merged["energy_price"]), 4)
+        if not 0.0 <= merged["energy_price"] <= 10.0:
+            raise ValueError("energy_price")
+        for key in ("energy_gas_factor", "energy_oil_factor"):
+            merged[key] = round(float(merged[key]), 3)
+            if not 0.1 <= merged[key] <= 50.0:
+                raise ValueError(key)
+        if merged["energy_price_entity"] and "." not in merged["energy_price_entity"]:
+            raise ValueError(merged["energy_price_entity"])
+        if merged["notify_service"] and "." not in merged["notify_service"]:
+            raise ValueError(merged["notify_service"])
+        if any(level not in rules_mod.LEVELS for level in merged["notify_levels"]):
+            raise ValueError("notify_levels")
+        merged["energy_currency"] = str(merged["energy_currency"] or "€").strip()[:5] or "€"
+        passive = tuple(k for k in DEFAULT_SETTINGS if k.startswith("flow_")) + ("language", "outdoor_entity", "dashboard", "presets", "boost_temp", "boost_minutes", "circuits", "notify_service", "notify_levels", "notify_persistent") + tuple(k for k in DEFAULT_SETTINGS if k.startswith("energy_"))
+        engine_changed = any(merged[k] != self.settings.get(k) for k in DEFAULT_SETTINGS if k not in passive)
+        self.data["settings"] = merged
+        self._watch_entities()
+        await self._async_changed(reevaluate=set(self.data["thermostats"]) if engine_changed else None)
+
+    @staticmethod
+    def _clean_meters(value: Any) -> list[dict[str, Any]]:
+        """Validate the list of further energy meters (1.7)."""
+        if not isinstance(value, list) or len(value) > 50:
+            raise ValueError("energy_meters")
+        out: list[dict[str, Any]] = []
+        ids: set[str] = set()
+        for raw in value:
+            if not isinstance(raw, dict):
+                raise ValueError("energy_meters")
+            name = str(raw.get("name") or "").strip()[:60]
+            entity = str(raw.get("entity") or "").strip()
+            kind = raw.get("kind") or "power"
+            if not name or kind not in METER_KINDS or (entity and "." not in entity):
+                raise ValueError("energy_meters")
+            base = _slug(str(raw.get("id") or name)) or "zaehler"
+            mid, n = base, 2
+            while mid in ids:
+                mid, n = f"{base}_{n}", n + 1
+            ids.add(mid)
+            out.append({"id": mid, "name": name, "kind": kind, "entity": entity, "area_id": raw.get("area_id") or None})
+        return out
+
+    @staticmethod
+    def _clean_circuits(value: Any) -> list[dict[str, Any]]:
+        """Heizkreise from the panel: names, room, type and entities."""
+        if not isinstance(value, list) or len(value) > 100:
+            raise ValueError("circuits")
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for item in value:
+            if not isinstance(item, dict):
+                raise ValueError("circuits")
+            name = str(item.get("name") or "").strip()[:60]
+            if not name:
+                raise ValueError("name")
+            cid = str(item.get("id") or "").strip() or _slug(name) or "kreis"
+            base, n = cid, 2
+            while cid in seen:
+                cid, n = f"{base}_{n}", n + 1
+            seen.add(cid)
+            ctype = str(item.get("type") or "floor")
+            if ctype not in CIRCUIT_TYPES:
+                raise ValueError(ctype)
+            circuit = {"id": cid, "name": name, "area_id": str(item.get("area_id") or "") or None, "type": ctype}
+            for key in CIRCUIT_ENTITY_KEYS:
+                entity = str(item.get(key) or "").strip()
+                if entity and "." not in entity:
+                    raise ValueError(entity)
+                circuit[key] = entity
+            out.append(circuit)
+        return out
+
+    @staticmethod
+    def _clean_dashboard(value: dict[str, Any]) -> dict[str, Any]:
+        """Dashboard layout from the panel: item order, hidden rooms and look."""
+        items = [str(i) for i in value.get("items") or [] if isinstance(i, str)][:100]
+        hidden = [str(i) for i in value.get("hidden_rooms") or [] if isinstance(i, str)][:200]
+        columns = str(value.get("columns", "auto"))
+        return {
+            "items": list(dict.fromkeys(items)),
+            "hidden_rooms": list(dict.fromkeys(hidden)),
+            "columns": columns if columns in ("auto", "1", "2", "3", "4", "5", "6") else "auto",
+            "compact": bool(value.get("compact", False)),
+            "show_curve": bool(value.get("show_curve", True)),
+            "zones_side_by_side": bool(value.get("zones_side_by_side", True)),
+        }
+
+    # ----------------------------------------------------------------- export
+
+    # ------------------------------------------------- 1.8: Eco/override, rules, events, users
+
+    def override(self, now: datetime | None = None) -> dict[str, Any] | None:
+        """Global preset override set by a rule ({preset, temp, until, source}) or None."""
+        ov = self.data.get("override")
+        if not ov:
+            return None
+        until = dt_util.parse_datetime(str(ov.get("until") or "")) if ov.get("until") else None
+        if until is not None and until <= (now or dt_util.now()):
+            return None
+        temp = self._presets().get(ov.get("preset"))
+        if temp is None:
+            return None
+        return {"preset": ov["preset"], "temp": temp, "until": until.isoformat() if until else None, "source": ov.get("source")}
+
+    def override_temp(self, now: datetime | None = None) -> float | None:
+        ov = self.override(now)
+        return ov["temp"] if ov else None
+
+    def _presets(self) -> dict[str, float]:
+        return {**PRESETS, **(self.settings.get("presets") or {})}
+
+    async def async_set_override(self, preset: str | None, minutes: int = 0, source: str | None = None) -> None:
+        if not preset or preset == "off":
+            had = self.data.get("override") is not None
+            self.data["override"] = None
+            if had:
+                self.log_event("info", "Vorgabe aufgehoben", source or "user")
+        else:
+            if preset not in PRESETS:
+                raise ValueError(preset)
+            until = (dt_util.now() + timedelta(minutes=minutes)).isoformat() if minutes else None
+            self.data["override"] = {"preset": preset, "until": until, "source": source}
+            self.log_event("info", f"Vorgabe „{preset}“ für alle Räume aktiv", source or "user")
+        await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    # events -------------------------------------------------------------
+
+    def log_event(self, level: str, text: str, source: str = "system") -> None:
+        """Add an entry to the event log and notify if configured."""
+        events = self.data.setdefault("events", [])
+        now = dt_util.now()
+        eid = f"{int(now.timestamp() * 1000)}_{len(events)}"
+        events.append({"id": eid, "ts": now.isoformat(), "level": level, "text": text, "source": source, "ack": level == "info"})
+        del events[:-200]
+        s = self.settings
+        if level in (s.get("notify_levels") or []):
+            service = str(s.get("notify_service") or "")
+            if "." in service:
+                domain, name = service.split(".", 1)
+                if self.hass.services.has_service(domain, name):
+                    self.hass.async_create_task(
+                        self.hass.services.async_call(domain, name, {"title": "Heating Captain", "message": text}, blocking=False)
+                    )
+            if s.get("notify_persistent"):
+                self.hass.async_create_task(
+                    self.hass.services.async_call(
+                        "persistent_notification", "create", {"title": "Heating Captain", "message": text, "notification_id": f"heating_captain_{eid}"}, blocking=False
+                    )
+                )
+        self.hass.async_create_task(self._async_save())
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    async def async_ack_events(self, ids: list[str] | None) -> None:
+        for e in self.data.get("events", []):
+            if ids is None or e["id"] in ids:
+                e["ack"] = True
+        await self._async_changed()
+
+    async def async_clear_events(self) -> None:
+        self.data["events"] = []
+        await self._async_changed()
+
+    @callback
+    def _check_offline(self) -> None:
+        """Log thermostats that became unreachable or came back."""
+        now_off = set()
+        for eid, cfg in self.data["thermostats"].items():
+            if not cfg.get("enabled", True):
+                continue
+            st = self.hass.states.get(eid)
+            if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                now_off.add(eid)
+        if self._offline is not None:
+            for eid in sorted(now_off - self._offline):
+                self.log_event("warn", f"{self._friendly(eid)} ist nicht erreichbar", "device")
+            for eid in sorted(self._offline - now_off):
+                self.log_event("info", f"{self._friendly(eid)} ist wieder erreichbar", "device")
+        self._offline = now_off
+
+    def _friendly(self, entity_id: str) -> str:
+        st = self.hass.states.get(entity_id)
+        return str(st.attributes.get("friendly_name") or entity_id) if st else entity_id
+
+    # rules ---------------------------------------------------------------
+
+    async def async_save_rules(self, value: Any) -> None:
+        rules = rules_mod.clean_rules(value, self.profile_ids, self.data.get("rules"))
+        self.data["rules"] = rules
+        # new or changed rules start unprimed so they do not fire on save
+        self._rule_last = {r["id"]: None for r in rules}
+        self._watch_entities()
+        await self._async_changed()
+        await self.async_evaluate_rules()
+
+    async def async_evaluate_rules(self) -> None:
+        """Fire every enabled rule whose trigger just became true and whose conditions hold."""
+        rules = [r for r in self.data.get("rules", []) if r.get("enabled", True)]
+        if not rules:
+            return
+        now = dt_util.now()
+        presence = self.presence(now)
+        for rule in rules:
+            last = self._rule_last.get(rule["id"])
+            cur = rules_mod.trigger_active(self, rule["trigger"], now, last, presence)
+            if cur is None:
+                continue
+            self._rule_last[rule["id"]] = cur
+            if not cur or last is not False:
+                # first evaluation only primes (no firing after restart or save)
+                continue
+            if all(rules_mod.condition_ok(self, c, now, presence) for c in rule.get("conditions", [])):
+                await self.async_run_rule(rule["id"])
+
+    async def async_run_rule(self, rule_id: str) -> None:
+        rule = next((r for r in self.data.get("rules", []) if r["id"] == rule_id), None)
+        if rule is None:
+            raise ValueError(rule_id)
+        source = f"rule:{rule['id']}"
+        errors = []
+        for action in rule["actions"]:
+            try:
+                await self._async_rule_action(action, source)
+            except (ValueError, KeyError) as err:
+                errors.append(str(err))
+        rule["last_run"] = dt_util.now().isoformat()
+        if errors:
+            self.log_event("error", f"Regel „{rule['name']}“: Aktion fehlgeschlagen ({', '.join(errors)})", source)
+        else:
+            self.log_event("info", f"Regel „{rule['name']}“ ausgeführt", source)
+        await self._async_changed()
+
+    async def _async_rule_action(self, action: dict[str, Any], source: str) -> None:
+        t = action["type"]
+        if t == "set_profile":
+            await self.async_set_active_profile(action["profile"])
+        elif t == "set_global_mode":
+            await self.async_set_global_mode(action["mode"])
+        elif t == "override":
+            await self.async_set_override(action["preset"], action.get("minutes", 0), source)
+        elif t == "room_mode":
+            area = action.get("area_id")
+            areas = [area] if area else sorted({self.area_of(e) for e in self.data["thermostats"]}, key=lambda a: a or "")
+            for a in areas:
+                if action["mode"] in ("off", "on"):
+                    await self.async_save_room_options(a, {"off": action["mode"] == "off"})
+                else:
+                    await self.async_set_room_mode(a, action["mode"])
+        elif t == "room_boost":
+            area = action.get("area_id")
+            areas = [area] if area else sorted({self.area_of(e) for e in self.data["thermostats"]}, key=lambda a: a or "")
+            for a in areas:
+                await self.async_save_room_options(a, {"boost_minutes": action["minutes"], "boost_temp": action.get("temp")})
+        elif t == "set_season":
+            await self.async_set_season(action["season"])
+        elif t == "notify":
+            self.log_event(action["level"], action["text"], source)
+
+    # users ---------------------------------------------------------------
+
+    async def async_refresh_users(self) -> None:
+        try:
+            users = await self.hass.auth.async_get_users()
+        except Exception:  # noqa: BLE001 - auth not available in some test setups
+            users = []
+        self._users = sorted(
+            (
+                {"id": u.id, "name": u.name or u.id, "is_admin": u.is_admin, "is_owner": u.is_owner, "default_role": self._default_role(u.is_admin or u.is_owner, [g.id for g in u.groups])}
+                for u in users
+                if not u.system_generated and u.is_active
+            ),
+            key=lambda u: u["name"].lower(),
+        )
+
+    def role_of(self, user) -> str:
+        """Heating Captain role of a HA user: admin, user or readonly."""
+        if user is None or getattr(user, "is_owner", False):
+            return "admin"
+        stored = self.data.get("users", {}).get(user.id)
+        if stored in rules_mod.ROLES:
+            return stored
+        return self._default_role(user.is_admin, [g.id for g in getattr(user, "groups", [])])
+
+    @staticmethod
+    def _default_role(is_admin: bool, groups: list[str]) -> str:
+        if is_admin:
+            return "admin"
+        return "readonly" if "system-read-only" in groups else "user"
+
+    async def async_save_users(self, roles: dict[str, str]) -> None:
+        clean = {}
+        owners = {u["id"] for u in self._users if u["is_owner"]}
+        for uid, role in (roles or {}).items():
+            if role not in rules_mod.ROLES:
+                raise ValueError(role)
+            if uid in owners and role != "admin":
+                raise ValueError("owner")
+            clean[str(uid)] = role
+        self.data["users"] = clean
+        await self.async_refresh_users()
+        await self._async_changed()
+
+    def snapshot(self) -> dict[str, Any]:
+        """Everything the panel and the card need."""
+        now = dt_util.now()
+        areas = sorted(
+            ({"area_id": a.id, "name": a.name, "icon": a.icon, "floor_id": a.floor_id} for a in ar.async_get(self.hass).async_list_areas()),
+            key=lambda a: a["name"].lower(),
+        )
+        thermostats = []
+        existing = set(self.climate_entities())
+        for entity_id, cfg in sorted(self.data["thermostats"].items()):
+            if entity_id not in existing:
+                continue
+            thermostats.append(
+                {
+                    **self.status(entity_id, now),
+                    "ha_area_id": self.ha_area(entity_id),
+                    "area_override": cfg.get("area_id"),
+                    "schedules": {pid: self.week_for(entity_id, pid) for pid in self.profile_ids},
+                }
+            )
+        rooms = {}
+        for area in [*(a["area_id"] for a in areas), None]:
+            key = area or "_none"
+            cfg = self.room_cfg(area)
+            rooms[key] = {
+                "mode": self.room_mode(area),
+                "profile_override": cfg.get("profile"),
+                "profile": self.room_profile(area),
+                "off": bool(cfg.get("off", False)),
+                "min_temp": cfg.get("min_temp"),
+                "max_temp": cfg.get("max_temp"),
+                "boost": self.room_boost(area, now),
+            }
+        known_areas = {a["area_id"] for a in areas}
+        floors = sorted(
+            (
+                {"floor_id": f.floor_id, "name": f.name, "level": f.level, "icon": f.icon}
+                for f in fr.async_get(self.hass).async_list_floors()
+            ),
+            key=lambda f: (f["level"] if f["level"] is not None else 99, f["name"].lower()),
+        )
+        zones = [
+            {
+                "id": z["id"],
+                "name": z["name"],
+                "icon": z.get("icon"),
+                "areas": [a for a in z["areas"] if a in known_areas],
+                "mode": self.zone_mode(z["id"]),
+                "profile": self.zone_profile(z["id"]),
+                "windows": list(z.get("windows") or []),
+                "presence": z.get("presence", True),
+                "window_action": z.get("window_action", ""),
+            }
+            for z in self.data["zones"]
+        ]
+        return {
+            "version": VERSION,
+            "global_mode": self.data["global_mode"],
+            "active_profile": self.data["active_profile"],
+            "profiles": self.data["profiles"],
+            "settings": self.settings,
+            "areas": areas,
+            "rooms": rooms,
+            "thermostats": thermostats,
+            "zones": zones,
+            "floors": floors,
+            "season": self.season(),
+            "outdoor_temperature": self.outdoor_temperature(),
+            "presence": self.presence(now),
+            "override": self.override(now),
+            "rules": self.data.get("rules", []),
+            "events": self.data.get("events", [])[-100:],
+            "users": [{**u, "role": "admin" if u["is_owner"] else self.data.get("users", {}).get(u["id"]) or u["default_role"]} for u in self._users],
+            "now": now.isoformat(),
+        }

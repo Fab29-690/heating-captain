@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.zip
+.DS_Store
+
+# local notes, not for the public repo
+HANDOFF.md
+PUBLISHING.md
+Claude outputs/

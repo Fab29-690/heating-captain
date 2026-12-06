@@ -1,0 +1,25 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    name: Attach zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          jq --arg v "$VERSION" '.version = $v' custom_components/heating_captain/manifest.json > m.json
+          mv m.json custom_components/heating_captain/manifest.json
+      - name: Zip
+        run: cd custom_components/heating_captain && zip -r ../../heating_captain.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: heating_captain.zip

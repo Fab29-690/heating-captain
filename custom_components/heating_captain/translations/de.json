@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating Captain",
+        "description": "Heating Captain einrichten. Räume, Thermostate, Zeitpläne und Profile stellst du danach in der Seitenleiste unter „Heating Captain“ ein."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Heating Captain ist bereits eingerichtet."
+    }
+  },
+  "entity": {
+    "switch": {
+      "global_auto": {
+        "name": "Automatik"
+      },
+      "room_auto": {
+        "name": "{room} Automatik"
+      },
+      "zone_auto": {
+        "name": "{zone} Automatik"
+      },
+      "presence": {
+        "name": "Absenken bei Abwesenheit"
+      }
+    },
+    "select": {
+      "profile": {
+        "name": "Profil"
+      },
+      "season": {
+        "name": "Betriebsart",
+        "state": {
+          "heat": "Heizen",
+          "cool": "Kühlen",
+          "auto": "Automatisch"
+        }
+      }
+    },
+    "sensor": {
+      "target": {
+        "name": "{name} Soll laut Zeitplan"
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "auto": "Automatik",
+        "manual": "Manuell"
+      }
+    }
+  },
+  "services": {
+    "set_mode": {
+      "name": "Modus setzen",
+      "description": "Automatik oder Manuell – für alles, für Bereiche oder für bestimmte Räume.",
+      "fields": {
+        "mode": {
+          "name": "Modus",
+          "description": "Automatik oder Manuell."
+        },
+        "area_id": {
+          "name": "Räume",
+          "description": "Leer lassen für den globalen Modus."
+        },
+        "zone": {
+          "name": "Bereiche",
+          "description": "Name oder ID von Bereichen, z. B. Kinderbereich."
+        }
+      }
+    },
+    "set_profile": {
+      "name": "Profil aktivieren",
+      "description": "Aktiviert ein Heizprofil.",
+      "fields": {
+        "profile": {
+          "name": "Profil",
+          "description": "Name oder ID des Profils."
+        },
+        "zone": {
+          "name": "Bereiche",
+          "description": "Optional: Profil nur für diese Bereiche setzen."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Neu anwenden",
+      "description": "Sendet die aktuellen Solltemperaturen sofort an alle Thermostate in Automatik."
+    }
+  }
+}

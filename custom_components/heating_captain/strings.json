@@ -1,0 +1,93 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating Captain",
+        "description": "Set up Heating Captain. Rooms, thermostats, schedules and profiles are configured in the sidebar panel “Heating Captain”."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Heating Captain is already set up."
+    }
+  },
+  "entity": {
+    "switch": {
+      "global_auto": {
+        "name": "Automatic"
+      },
+      "room_auto": {
+        "name": "{room} automatic"
+      },
+      "zone_auto": {
+        "name": "{zone} automatic"
+      },
+      "presence": {
+        "name": "Setback when away"
+      }
+    },
+    "select": {
+      "profile": {
+        "name": "Profile"
+      },
+      "season": {
+        "name": "Operating mode",
+        "state": {
+          "heat": "Heating",
+          "cool": "Cooling",
+          "auto": "Automatic"
+        }
+      }
+    },
+    "sensor": {
+      "target": {
+        "name": "{name} scheduled target"
+      }
+    }
+  },
+  "selector": {
+    "mode": {
+      "options": {
+        "auto": "Automatic",
+        "manual": "Manual"
+      }
+    }
+  },
+  "services": {
+    "set_mode": {
+      "name": "Set mode",
+      "description": "Automatic or manual – for everything, for zones or for specific rooms.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "Automatic or manual."
+        },
+        "area_id": {
+          "name": "Rooms",
+          "description": "Leave empty for the global mode."
+        },
+        "zone": {
+          "name": "Zones",
+          "description": "Name or ID of zones, e.g. Kinderbereich."
+        }
+      }
+    },
+    "set_profile": {
+      "name": "Activate profile",
+      "description": "Activates a heating profile.",
+      "fields": {
+        "profile": {
+          "name": "Profile",
+          "description": "Profile name or id."
+        },
+        "zone": {
+          "name": "Zones",
+          "description": "Optional: set the profile only for these zones."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Re-apply",
+      "description": "Immediately sends the current targets to all thermostats in automatic."
+    }
+  }
+}
