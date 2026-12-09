@@ -17,6 +17,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
+from . import images
 from .const import DOMAIN, MODES, PANEL_ELEMENT, PANEL_URL, STATIC_URL, STORAGE_KEY, STORAGE_VERSION, VERSION
 from .hub import HeatingHub
 from .websocket import async_register_websocket
@@ -34,6 +35,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async_register_websocket(hass)
     _register_services(hass)
     await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(FRONTEND), False)])
+    hass.http.register_view(images.HeatingCaptainImageView())
     stamp = await hass.async_add_executor_job(_stamp, FRONTEND / "heating-captain-card.js")
     # The dashboard card is available on every dashboard – no resource needed.
     frontend.add_extra_js_url(hass, f"{STATIC_URL}/heating-captain-card.js?v={VERSION}-{stamp}")
@@ -64,6 +66,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: HeatingCaptainConfigEnt
     frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
     # Removing the integration also removes its stored settings, so a new setup starts clean.
     await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_remove()
+    await hass.async_add_executor_job(images.remove_all, images.image_dir(hass))
 
 
 async def _async_register_panel(hass: HomeAssistant) -> None:

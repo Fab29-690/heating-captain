@@ -44,6 +44,7 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_ack_events,
         ws_clear_events,
         ws_save_users,
+        ws_set_image,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -57,7 +58,7 @@ def _hub(hass: HomeAssistant):
 ADMIN_COMMANDS = {
     "save_profile", "delete_profile", "save_thermostat", "copy_schedule", "save_settings", "save_zone",
     "delete_zone", "move_zone", "set_area_floor", "save_floor", "save_zone_options", "save_rules",
-    "save_users", "clear_events",
+    "save_users", "clear_events", "set_image",
 }
 
 
@@ -390,3 +391,16 @@ async def ws_clear_events(hub, msg):
 @_run
 async def ws_save_users(hub, msg):
     await hub.async_save_users(msg["roles"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_image",
+        vol.Required("target"): str,
+        vol.Optional("data"): vol.Any(None, str),
+    }
+)
+@websocket_api.async_response
+@_run
+async def ws_set_image(hub, msg):
+    await hub.async_set_image(msg["target"], msg.get("data"))

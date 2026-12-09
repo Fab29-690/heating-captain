@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "heating_captain"
 NAME = "Heating Captain"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 PANEL_URL = "heating-captain"
 PANEL_ELEMENT = "heating-captain-panel"
@@ -36,6 +36,11 @@ DEFAULT_SETTINGS = {
     "outdoor_entity": "",
     # UI language: "auto" (follow Home Assistant), "de", "en" or "fr".
     "language": "auto",
+    # Design: "anthracite" (own dark look) or "ha" (follow the Home Assistant theme).
+    "theme": "anthracite",
+    "colors": {},
+    # Pictures in the room tiles (own picture or the built-in illustration).
+    "room_images": True,
     # --- Heizen / Kühlen
     # "heat" = nur Heizen, "heat_cool" = Heizen und Kühlen möglich.
     "operation": "heat",
@@ -102,10 +107,16 @@ DEFAULT_SETTINGS = {
     "notify_persistent": False,
     # --- Dashboard: ordered list of visible items, rooms hidden inside zones, look.
     "dashboard": {},
+    # --- Energie & Statistik: hidden key figures and charts, rooms in the indoor chart, own charts.
+    "statistics": {},
 }
+STAT_KPIS = ("cons", "heat", "cop", "cost", "costheat", "compare")
+STAT_CHARTS = ("bars", "climate", "flow", "gens", "rooms")
+STAT_HOURS = (6, 24, 48, 168)
 METER_KINDS = ("power", "gas", "oil", "heat")
 PRESETS = {"komfort": 22.0, "normal": 20.5, "eco": 18.0, "nacht": 17.5, "away": 16.0, "frost": 7.0}
 LANGUAGES = ("auto", "de", "en", "fr")
+THEMES = ("anthracite", "ha")
 OPERATIONS = ("heat", "heat_cool")
 SEASONS = ("heat", "cool", "auto")
 ENERGY_TYPES = ("power", "gas", "oil")
@@ -161,3 +172,6 @@ DEFAULT_SCHEDULES = {
     "urlaub": {d: _AWAY for d in DAYS},
 }
 FALLBACK_SCHEDULE = DEFAULT_SCHEDULES["komfort"]
+
+# Own colours (1.1): stored centrally, so they apply to every user.
+COLOR_KEYS = ("bg", "card", "text", "accent")

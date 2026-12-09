@@ -39,6 +39,7 @@ from homeassistant.util import dt as dt_util
 
 from . import logic
 from . import rules as rules_mod
+from . import images
 from .const import (
     DEFAULT_NAMES,
     DEFAULT_PROFILES,
@@ -47,6 +48,10 @@ from .const import (
     DEFAULT_ZONES,
     FALLBACK_SCHEDULE,
     LANGUAGES,
+    THEMES,
+    STAT_HOURS,
+    STAT_KPIS,
+    STAT_CHARTS,
     OPERATIONS,
     SEASONS,
     ENERGY_TYPES,
@@ -64,6 +69,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
     VERSION,
+    COLOR_KEYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -126,6 +132,7 @@ class HeatingHub:
             "events": stored.get("events", []),
             "users": stored.get("users", {}),
             "override": stored.get("override"),
+            "images": {"header": "", "rooms": {}, **(stored.get("images") or {})},
         }
         self.data["settings"]["presets"] = {**PRESETS, **(self.data["settings"].get("presets") or {})}
         if self.data["zones"] is None:
@@ -1011,7 +1018,7 @@ class HeatingHub:
             elif isinstance(default, dict):
                 if not isinstance(value, dict):
                     raise ValueError(key)
-                value = self._clean_dashboard(value) if key == "dashboard" else dict(value)
+                value = self._clean_dashboard(value) if key == "dashboard" else self._clean_statistics(value) if key == "statistics" else self._clean_colors(value) if key == "colors" else dict(value)
             else:
                 value = type(default)(value)
             merged[key] = value
@@ -1019,6 +1026,8 @@ class HeatingHub:
             raise ValueError("settings")
         if merged["operation"] not in OPERATIONS or merged["season"] not in SEASONS or merged["window_action"] not in WINDOW_ACTIONS:
             raise ValueError("settings")
+        if merged["theme"] not in THEMES:
+            raise ValueError("theme")
         if merged["season_heat_below"] >= merged["season_cool_above"]:
             raise ValueError("season")
         presets = {}
@@ -1128,6 +1137,42 @@ class HeatingHub:
         return out
 
     @staticmethod
+    def _clean_colors(value: dict[str, Any]) -> dict[str, str]:
+        """Own colours: only #rrggbb values for the known keys; empty means theme default."""
+        out: dict[str, str] = {}
+        for key in COLOR_KEYS:
+            col = str(value.get(key) or "").strip().lower()
+            if col:
+                if not re.fullmatch(r"#[0-9a-f]{6}", col):
+                    raise ValueError("colors")
+                out[key] = col
+        return out
+
+    @staticmethod
+    def _clean_statistics(value: dict[str, Any]) -> dict[str, Any]:
+        """Statistik page: hidden key figures/charts, rooms in the indoor chart and own charts."""
+        ent = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+        strs = lambda v, allowed=None, n=50: [str(x) for x in (v or []) if isinstance(x, str) and (allowed is None or x in allowed)][:n]  # noqa: E731
+        charts = []
+        for c in (value.get("charts") or [])[:20]:
+            if not isinstance(c, dict):
+                continue
+            hours = int(c.get("hours") or 24)
+            charts.append({
+                "id": re.sub(r"[^a-z0-9]", "", str(c.get("id") or ""))[:20] or f"c{len(charts)}",
+                "title": str(c.get("title") or "")[:80],
+                "hours": hours if hours in STAT_HOURS else 24,
+                "entities": [e for e in strs(c.get("entities"), n=8) if ent.match(e)],
+            })
+        rooms = value.get("rooms")
+        return {
+            "hidden_kpis": strs(value.get("hidden_kpis"), STAT_KPIS),
+            "hidden_charts": strs(value.get("hidden_charts"), STAT_CHARTS),
+            "rooms": None if rooms is None else [e for e in strs(rooms, n=20) if ent.match(e)],
+            "charts": charts,
+        }
+
+    @staticmethod
     def _clean_dashboard(value: dict[str, Any]) -> dict[str, Any]:
         """Dashboard layout from the panel: item order, hidden rooms and look."""
         items = [str(i) for i in value.get("items") or [] if isinstance(i, str)][:100]
@@ -1179,6 +1224,29 @@ class HeatingHub:
             self.data["override"] = {"preset": preset, "until": until, "source": source}
             self.log_event("info", f"Vorgabe „{preset}“ für alle Räume aktiv", source or "user")
         await self._async_changed(reevaluate=set(self.data["thermostats"]))
+
+    # images -------------------------------------------------------------
+
+    async def async_set_image(self, target: str, payload: str | None) -> None:
+        """Store an own picture for the header or a room (payload None = back to the default picture)."""
+        if not images.TARGET_RE.match(target):
+            raise ValueError("target")
+        folder = images.image_dir(self.hass)
+        imgs = self.data["images"]
+        old = imgs["header"] if target == "header" else imgs["rooms"].get(target.split(":", 1)[1])
+        name = ""
+        if payload:
+            data, ext = images.decode(payload)
+            name = images.file_name(target, ext)
+            await self.hass.async_add_executor_job(images.write, folder, name, data)
+        if target == "header":
+            imgs["header"] = name
+        elif name:
+            imgs["rooms"][target.split(":", 1)[1]] = name
+        else:
+            imgs["rooms"].pop(target.split(":", 1)[1], None)
+        await self.hass.async_add_executor_job(images.remove, folder, old)
+        await self._async_changed()
 
     # events -------------------------------------------------------------
 
@@ -1428,6 +1496,7 @@ class HeatingHub:
             "override": self.override(now),
             "rules": self.data.get("rules", []),
             "events": self.data.get("events", [])[-100:],
+            "images": self.data["images"],
             "users": [{**u, "role": "admin" if u["is_owner"] else self.data.get("users", {}).get(u["id"]) or u["default_role"]} for u in self._users],
             "now": now.isoformat(),
         }

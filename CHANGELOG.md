@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0
+
+New anthracite design.
+
+- Modern dark anthracite look for the panel and the dashboard card (Settings → General → Design;
+  "Like Home Assistant" keeps the previous look that follows your theme).
+- New sidebar with logo, system status and last update; page header with weather, date and time.
+- Redesigned dashboard: key figure tiles with 24 h sparklines (outside, supply temperature, heat
+  pump power, energy today – or indoor temperature, heating rooms, windows and profile when no
+  meters are set up), heating circuit gauges, temperature history (6 h / 24 h / 7 days), quick
+  access with one-click Eco mode, weather forecast, energy comparison with yesterday and system
+  status.
+- Room tiles show a room icon and a picture (built-in room illustrations by default).
+- Own pictures: upload a header picture and one picture per room (Settings → General → Pictures).
+  Pictures are shrunk in the browser, stored in Home Assistant and only served to signed-in users.
+- Own colours for background, cards, text and accent, with presets (Graphite, Slate, Light,
+  Forest, Night blue). Stored centrally, so they apply to every user, in the panel and the card.
+- Customisable statistics page: show or hide each key figure and chart, choose which rooms appear
+  in "Indoor vs. outdoor temperature", and build your own line charts from any temperature, power,
+  energy or other numeric sensor (6 h, 24 h, 48 h or 7 days).
+
 ## 1.0.0
 
 First public release.

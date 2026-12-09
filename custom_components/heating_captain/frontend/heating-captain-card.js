@@ -13,6 +13,7 @@
  *   outdoor_entity: weather.home # optional: own entity for this card
  *   show_floors: true          # Etagen-Auswahl (when rooms are assigned to floors)
  *   compact: false             # smaller tiles without curve
+ *   show_images: true          # room pictures (own upload or built-in illustration)
  *
  * Loaded automatically by the integration – no dashboard resource needed.
  */
@@ -877,6 +878,111 @@ const HC_I18N_13 = [
   ["Einstellungen kann nur ein Administrator von Heating Captain ändern.", "Only a Heating Captain administrator can change settings.", "Seul un administrateur de Heating Captain peut modifier les réglages."],
 ];
 for (const [de, en, fr] of HC_I18N_13) { HC_I18N.en[de] = en; HC_I18N.fr[de] = fr; }
+/* 1.1 – Anthrazit-Design */
+const HC_I18N_11 = [
+  ["Intelligente Heizungssteuerung für dein Zuhause", "Smart heating control for your home", "Pilotage intelligent du chauffage pour votre maison"],
+  ["Temperaturen, Sollwerte und Regelung", "Temperatures, set points and control", "Températures, consignes et régulation"],
+  ["Wärmeerzeuger und technische Daten", "Heat generator and technical data", "Générateur de chaleur et données techniques"],
+  ["Fußbodenheizung, Heizkörper, Pumpen und Ventile", "Underfloor heating, radiators, pumps and valves", "Plancher chauffant, radiateurs, pompes et vannes"],
+  ["Wochenpläne und Betriebszeiten", "Weekly plans and operating times", "Programmes hebdomadaires et horaires"],
+  ["Verbrauch, Kosten und Effizienz", "Consumption, costs and efficiency", "Consommation, coûts et efficacité"],
+  ["Intelligente Regeln und Szenarien", "Smart rules and scenarios", "Règles et scénarios intelligents"],
+  ["Warnungen, Fehler und Ereignisse", "Warnings, errors and events", "Avertissements, erreurs et événements"],
+  ["Geräte, Schnittstellen und Systemkonfiguration", "Devices, interfaces and system configuration", "Appareils, interfaces et configuration du système"],
+  ["Räume & Bereiche", "Rooms & zones", "Pièces & espaces"],
+  ["Temperaturverlauf", "Temperature history", "Historique des températures"],
+  ["Schnellzugriff", "Quick access", "Accès rapide"],
+  ["Systemstatus", "System status", "État du système"],
+  ["System OK", "System OK", "Système OK"],
+  ["Letzte Aktualisierung", "Last update", "Dernière mise à jour"],
+  ["Aktualisieren", "Refresh", "Actualiser"],
+  ["{t} Uhr", "{t}", "{t}"],
+  ["Alle {m} Thermostate erreichbar", "All {m} thermostats reachable", "Les {m} thermostats sont joignables"],
+  ["{n} von {m} Thermostaten nicht erreichbar", "{n} of {m} thermostats unreachable", "{n} thermostat(s) sur {m} injoignable(s)"],
+  ["{n} nicht erreichbar", "{n} unreachable", "{n} injoignable(s)"],
+  ["{n} Meldungen", "{n} messages", "{n} messages"],
+  ["Keine Störungen", "No faults", "Aucune panne"],
+  ["Energie heute", "Energy today", "Énergie aujourd'hui"],
+  ["ggü. gestern", "vs. yesterday", "par rapport à hier"],
+  ["im Monat", "this month", "ce mois-ci"],
+  ["Ø Innentemperatur", "Ø indoor temperature", "Ø température intérieure"],
+  ["Energiesparend", "Saving energy", "Économie d'énergie"],
+  ["Mehrverbrauch", "Higher consumption", "Surconsommation"],
+  ["Heute {n} % weniger Verbrauch als gestern.", "Today {n} % less consumption than yesterday.", "Aujourd'hui {n} % de consommation en moins qu'hier."],
+  ["Heute {n} % mehr Verbrauch als gestern.", "Today {n} % more consumption than yesterday.", "Aujourd'hui {n} % de consommation en plus qu'hier."],
+  ["Eco-Modus", "Eco mode", "Mode éco"],
+  ["Eco aktiv", "Eco active", "Éco actif"],
+  ["Eco-Modus für alle Räume aktiv", "Eco mode active for all rooms", "Mode éco actif pour toutes les pièces"],
+  ["Wetter-Entität wählen", "Choose a weather entity", "Choisir une entité météo"],
+  ["Keine Heizkreise.", "No heating circuits.", "Aucun circuit."],
+  ["7 Tage", "7 days", "7 jours"],
+  ["6 h", "6 h", "6 h"],
+  ["Für diesen Zeitraum gibt es keine aufgezeichneten Werte.", "There are no recorded values for this period.", "Aucune valeur enregistrée pour cette période."],
+  ["Design", "Design", "Apparence"],
+  ["Gilt für die Heating-Captain-Seite und die Dashboard-Karte.", "Applies to the Heating Captain page and the dashboard card.", "S'applique à la page Heating Captain et à la carte du tableau de bord."],
+  ["Darstellung", "Appearance", "Affichage"],
+  ["Anthrazit (dunkel)", "Anthracite (dark)", "Anthracite (sombre)"],
+  ["Wie Home Assistant (Theme übernehmen)", "Like Home Assistant (use its theme)", "Comme Home Assistant (reprendre son thème)"],
+  ["Fenster offen", "Windows open", "Fenêtres ouvertes"],
+  ["Alle geschlossen", "All closed", "Toutes fermées"],
+  ["Aktives Profil", "Active profile", "Profil actif"],
+  ["Bilder", "Pictures", "Images"],
+  ["Eigene Fotos für den Kopfbereich des Dashboards und für die Räume. Solange kein eigenes Bild hochgeladen ist, zeigt Heating Captain passende Standardbilder. Bilder werden verkleinert und nur in deinem Home Assistant gespeichert.", "Own photos for the dashboard header and for the rooms. Until you upload your own, Heating Captain shows matching default pictures. Pictures are scaled down and stored only in your Home Assistant.", "Vos propres photos pour l'en-tête du tableau de bord et pour les pièces. Tant qu'aucune image n'est chargée, Heating Captain affiche des images par défaut adaptées. Les images sont réduites et enregistrées uniquement dans votre Home Assistant."],
+  ["Kopfbereich", "Header", "En-tête"],
+  ["Breites Bild, z. B. ein Foto deines Hauses (Querformat).", "Wide picture, e.g. a photo of your house (landscape).", "Image large, p. ex. une photo de votre maison (paysage)."],
+  ["Bilder in den Raumkacheln anzeigen", "Show pictures in the room tiles", "Afficher les images dans les tuiles des pièces"],
+  ["Gilt für das Dashboard und die Dashboard-Karte.", "Applies to the dashboard and the dashboard card.", "S'applique au tableau de bord et à la carte."],
+  ["Eigenes Bild", "Own picture", "Image perso"],
+  ["Ändern", "Change", "Modifier"],
+  ["Standardbild", "Default picture", "Image par défaut"],
+  ["Bild gespeichert", "Picture saved", "Image enregistrée"],
+  ["Standardbild wiederhergestellt", "Default picture restored", "Image par défaut rétablie"],
+  ["Das Bild konnte nicht gelesen werden.", "The picture could not be read.", "Impossible de lire l'image."],
+  ["Anpassen", "Customise", "Personnaliser"],
+  ["Statistik anpassen", "Customise statistics", "Personnaliser les statistiques"],
+  ["Wähle aus, welche Kennzahlen und Diagramme angezeigt werden, und stelle eigene Diagramme aus beliebigen Werten zusammen.", "Choose which key figures and charts are shown, and build your own charts from any values.", "Choisissez les indicateurs et graphiques affichés et composez vos propres graphiques à partir de n'importe quelles valeurs."],
+  ["Kennzahlen", "Key figures", "Indicateurs"],
+  ["Diagramme", "Charts", "Graphiques"],
+  ["Verbrauch", "Consumption", "Consommation"],
+  ["COP / Wirkungsgrad", "COP / efficiency", "COP / rendement"],
+  ["Vergleich mit Vorzeitraum", "Comparison with previous period", "Comparaison avec la période précédente"],
+  ["Verbrauch gegenüber Wärme", "Consumption vs. heat", "Consommation vs chaleur"],
+  ["Räume im Diagramm „Innentemperatur gegenüber Außentemperatur“", "Rooms in the chart “Indoor vs. outdoor temperature”", "Pièces dans le graphique « Température intérieure vs extérieure »"],
+  ["Eigene Diagramme", "Own charts", "Graphiques personnalisés"],
+  ["Eigenes Diagramm", "Own chart", "Graphique personnalisé"],
+  ["Noch keine eigenen Diagramme.", "No own charts yet.", "Pas encore de graphique personnalisé."],
+  ["Diagramm hinzufügen", "Add chart", "Ajouter un graphique"],
+  ["Diagramm löschen", "Delete chart", "Supprimer le graphique"],
+  ["Titel", "Title", "Titre"],
+  ["Zeitraum", "Period", "Période"],
+  ["z. B. Wohnzimmer und Vorlauf", "e.g. living room and supply", "p. ex. séjour et départ"],
+  ["+ Wert hinzufügen …", "+ Add value …", "+ Ajouter une valeur …"],
+  ["Temperatur, Leistung, Energie", "Temperature, power, energy", "Température, puissance, énergie"],
+  ["Noch keine Werte ausgewählt.", "No values selected yet.", "Aucune valeur sélectionnée."],
+  ["Statistik gespeichert", "Statistics saved", "Statistiques enregistrées"],
+  ["Nach oben", "Move up", "Monter"],
+  ["Nach unten", "Move down", "Descendre"],
+  ["Entfernen", "Remove", "Retirer"],
+  ["48 h", "48 h", "48 h"],
+  ["Farben", "Colours", "Couleurs"],
+  ["Eigene Farben gelten für alle Benutzer und überschreiben die gewählte Darstellung. Leere Felder nutzen die Standardfarbe.", "Own colours apply to every user and override the chosen look. Empty fields use the default colour.", "Les couleurs personnalisées s'appliquent à tous les utilisateurs et remplacent l'apparence choisie. Les champs vides utilisent la couleur par défaut."],
+  ["Hintergrund", "Background", "Arrière-plan"],
+  ["Karten", "Cards", "Cartes"],
+  ["Schrift", "Text", "Texte"],
+  ["Akzent (Schaltflächen)", "Accent (buttons)", "Accent (boutons)"],
+  ["Standard", "Default", "Par défaut"],
+  ["Vorlagen", "Presets", "Modèles"],
+  ["Alle Farben zurücksetzen", "Reset all colours", "Réinitialiser toutes les couleurs"],
+  ["Graphit", "Graphite", "Graphite"],
+  ["Schiefer", "Slate", "Ardoise"],
+  ["Hell", "Light", "Clair"],
+  ["Waldgrün", "Forest", "Forêt"],
+  ["Nachtblau", "Night blue", "Bleu nuit"],
+  ["an", "on", "marche"],
+  ["aus", "off", "arrêt"],
+];
+for (const [de, en, fr] of HC_I18N_11) { HC_I18N.en[de] = en; HC_I18N.fr[de] = fr; }
+
 HC_I18N_PATTERNS.en.push([/^([+\-–]?[\d.,]+ ?(?:°C|K|W|kW|kWh|%|min|h|bar|l\/min))$/, "$1"], [/^(l\/min|bar|K|W|kWh|°C|OK)$/, "$1"], [/^– wie global \(([\d.,]+ °C)\) –$/, "– as global ($1) –"], [/^(\d+) Thermostate? ·$/, "$1 thermostat(s) ·"], [/^max\. (.+) °C$/, "max. $1 °C"], [/^Ventil (\d+) %$/, "Valve $1 %"], [/^Boost ([\d.,]+°)$/, "Boost $1"]);
 HC_I18N_PATTERNS.fr.push([/^([+\-–]?[\d.,]+ ?(?:°C|K|W|kW|kWh|%|min|h|bar|l\/min))$/, "$1"], [/^(l\/min|bar|K|W|kWh|°C|OK)$/, "$1"], [/^– wie global \(([\d.,]+ °C)\) –$/, "– comme global ($1) –"], [/^(\d+) Thermostate? ·$/, "$1 thermostat(s) ·"], [/^max\. (.+) °C$/, "max. $1 °C"], [/^Ventil (\d+) %$/, "Vanne $1 %"], [/^Boost ([\d.,]+°)$/, "Boost $1"]);
 // 1.8 – event log texts written by the backend
@@ -973,7 +1079,8 @@ function hcRooms(snap, hass, onlyAreas) {
       key,
       area_id: key === "_none" ? null : key,
       name: area ? area.name : "Ohne Raum",
-      icon: area?.icon || (key === "_none" ? "mdi:help-circle-outline" : "mdi:home-thermometer-outline"),
+      icon: area?.icon || (key === "_none" ? "mdi:help-circle-outline" : hcRoomIcon(area?.name)),
+      image: snap.images?.rooms?.[key] || "",
       thermostats: therms,
       room: snap.rooms[key] || { mode: "auto", profile: snap.active_profile },
       current: hcAvg(states.map((s) => s.attributes.current_temperature)),
@@ -1241,6 +1348,7 @@ const HC_SHARED_CSS = `
     .hc-target span { min-width: 32px; font-size: 12px; }
     .hc-modeswitch { padding: 2px; }
     .hc-room-name { font-size: 13px; }
+    .hc-room-ico { display: none; }
   }
   @media (max-width: 600px) {
     .hc-hero { padding: 10px; gap: 8px; }
@@ -1253,9 +1361,274 @@ const HC_SHARED_CSS = `
     .hc-kpi ha-icon { --mdc-icon-size: 18px; }
     .hc-strip-card { padding: 6px 10px; gap: 6px; }
   }
+
+  /* ------------------------------------------------ room icon (all designs) */
+  .hc-room-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; color: var(--hc-accent); background: color-mix(in srgb, var(--hc-accent) 16%, transparent); }
+  .hc-room-ico ha-icon { --mdc-icon-size: 16px; }
+  .hc-ring { display: block; overflow: visible; }
+  .hc-ring .trk { fill: none; stroke: var(--hc-line); }
+  .hc-ring .arc { fill: none; stroke: var(--rc); stroke-linecap: round; transition: stroke-dashoffset .6s ease; filter: drop-shadow(0 0 4px color-mix(in srgb, var(--rc) 55%, transparent)); }
+  .hc-spark { display: block; width: 100%; height: 100%; overflow: visible; }
+  .hc-room-img { position: relative; margin: -10px -11px 0; height: 76px; overflow: hidden; border-radius: 13px 13px 0 0; }
+  .hc-room-img img, .hc-room-img svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+  .hc-room-img::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 45%, var(--hc-card) 100%); }
+  .hc-room.has-img .hc-room-ico { display: none; }
+  .hc-room.has-img { border-top-width: 1px; }
+  @container hczones (max-width: 540px) { .hc-room-img { height: 54px; margin: -7px -7px 0; } }
+
+  /* ------------------------------------------------ Anthrazit design */
+  :host([data-hc-theme="anthracite"]) {
+    color-scheme: dark;
+    --primary-color: #d4d8de;
+    --text-primary-color: #15171a;
+    --primary-text-color: #eceef1;
+    --secondary-text-color: #9ba2ab;
+    --disabled-text-color: #5f666e;
+    --card-background-color: #1f2226;
+    --ha-card-background: #1f2226;
+    --primary-background-color: #141619;
+    --secondary-background-color: #2a2e34;
+    --divider-color: rgba(255, 255, 255, .08);
+    --warning-color: #f59e0b;
+    --error-color: #f05252;
+    --success-color: #22c55e;
+    --code-font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    --hc-card: #1f2226;
+    --hc-soft: rgba(255, 255, 255, .045);
+    --hc-line: rgba(255, 255, 255, .075);
+    --hc-surface: #1f2226;
+    --hc-surface-2: #262a2f;
+    --hc-surface-3: #2f343a;
+    --hc-radius: 18px;
+    --hc-manual: #f59e0b;
+    --hc-heat: #fb923c;
+    --hc-ok: #4ade80;
+  }
+  :host([data-hc-theme="anthracite"]) .hc-seg { background: rgba(0,0,0,.25); border-color: var(--hc-line); }
+  :host([data-hc-theme="anthracite"]) .hc-seg button.on { background: linear-gradient(180deg, #e6e9ed, #c3c8cf); color: #16181b; box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6); }
+  :host([data-hc-theme="anthracite"]) .hc-seg button.on.manual { background: linear-gradient(180deg, #fbbf24, #f59e0b); }
+  :host([data-hc-theme="anthracite"]) .hc-seg.season button.on.heat { background: linear-gradient(180deg, #fdba74, #f97316); color: #1a1205; }
+  :host([data-hc-theme="anthracite"]) .hc-seg.season button.on.cool { background: linear-gradient(180deg, #e2e8f0, #94a3b8); color: #0f172a; }
+  :host([data-hc-theme="anthracite"]) .hc-chip { background: rgba(255,255,255,.04); }
+  :host([data-hc-theme="anthracite"]) .hc-chip.on { background: #e3e6ea; color: #16181b; border-color: #e3e6ea; }
+  :host([data-hc-theme="anthracite"]) .hc-select { background: rgba(0,0,0,.25); }
+  :host([data-hc-theme="anthracite"]) .hc-select option, :host([data-hc-theme="anthracite"]) select option { background: #22262b; color: #eceef1; }
+  :host([data-hc-theme="anthracite"]) .hc-hero { background: linear-gradient(120deg, color-mix(in srgb, var(--hc-hero, #9ca3af) 10%, #23272c) 0%, #1f2226 60%); }
+  :host([data-hc-theme="anthracite"]) .hc-hero.manual { --hc-hero: var(--hc-manual); }
+  :host([data-hc-theme="anthracite"]) .hc-hero.cool { --hc-hero: #94a3b8; }
+  :host([data-hc-theme="anthracite"]) .hc-hero-title .hc-badge-ico.logo { background: #15171a; box-shadow: 0 4px 16px rgba(255, 106, 43, .18); }
+  :host([data-hc-theme="anthracite"]) .hc-kpi { background: rgba(0,0,0,.18); }
+  :host([data-hc-theme="anthracite"]) .hc-zone { background: rgba(255,255,255,.018); border: 1px solid var(--hc-line); }
+  :host([data-hc-theme="anthracite"]) .hc-zone.single { background: transparent; border: 0; }
+  :host([data-hc-theme="anthracite"]) .hc-room { background: linear-gradient(180deg, #262a30, #202328); border: 1px solid rgba(255,255,255,.06); border-top: 1px solid rgba(255,255,255,.09); box-shadow: 0 6px 18px rgba(0,0,0,.22); }
+  :host([data-hc-theme="anthracite"]) .hc-room::after { content: ""; position: absolute; left: 12px; right: 12px; top: 0; height: 2px; border-radius: 0 0 3px 3px; background: var(--hc-accent); opacity: .85; box-shadow: 0 0 12px var(--hc-accent); }
+  :host([data-hc-theme="anthracite"]) .hc-room.clickable:hover { border-color: rgba(255,255,255,.14); box-shadow: 0 10px 26px rgba(0,0,0,.35); transform: translateY(-1px); }
+  :host([data-hc-theme="anthracite"]) .hc-room-ico { background: linear-gradient(145deg, color-mix(in srgb, var(--hc-accent) 30%, #2f343a), #24282d); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
+  :host([data-hc-theme="anthracite"]) .hc-current { font-weight: 300; }
+  :host([data-hc-theme="anthracite"]) .hc-target { background: rgba(0,0,0,.28); }
+  :host([data-hc-theme="anthracite"]) .hc-target button { background: #2f343a; color: #eceef1; box-shadow: 0 1px 2px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
+  :host([data-hc-theme="anthracite"]) .hc-target button:hover { background: #3a4047; }
+  :host([data-hc-theme="anthracite"]) .hc-modeswitch { background: rgba(0,0,0,.25); }
+  :host([data-hc-theme="anthracite"]) .hc-modeswitch.on { color: #e3e6ea; }
+  :host([data-hc-theme="anthracite"]) .hc-modeswitch.on i { background: linear-gradient(90deg, #9aa1aa, #d4d8de); }
+  :host([data-hc-theme="anthracite"]) .hc-modeswitch.on i::after { background: #16181b; box-shadow: 0 0 0 2px #e3e6ea inset; }
+  :host([data-hc-theme="anthracite"]) .hc-pill.auto { color: #cfd4da; background: rgba(255,255,255,.07); }
+  :host([data-hc-theme="anthracite"]) .hc-pill.window { color: #67e8f9; background: rgba(103,232,249,.1); }
+  :host([data-hc-theme="anthracite"]) .hc-pill.away { color: #c4b5fd; }
+  :host([data-hc-theme="anthracite"]) .hc-pill.cool { color: #cbd5e1; background: rgba(203,213,225,.1); }
+  :host([data-hc-theme="anthracite"]) .hc-person.home { color: #86efac; background: rgba(74,222,128,.12); }
+  :host([data-hc-theme="anthracite"]) .hc-strip-card, :host([data-hc-theme="anthracite"]) .hc-flowcard { background: var(--hc-surface); }
+  :host([data-hc-theme="anthracite"]) .hc-strip-card > ha-icon { color: #c4b5fd; }
+  :host([data-hc-theme="anthracite"]) .hc-flow .box { fill: #22262b; stroke: rgba(255,255,255,.12); }
+  :host([data-hc-theme="anthracite"]) .hc-flow .room:hover .box { stroke: #d4d8de; }
+  @container hczones (max-width: 540px) { .hc-room-ico { display: none; } }
+  /* ---- 1.1 own colours (settings.colors, same for every user) */
+  :host([data-hc-bg]) { --primary-background-color: var(--hcu-bg); }
+  :host([data-hc-card]) {
+    --card-background-color: var(--hcu-card); --ha-card-background: var(--hcu-card); --hc-card: var(--hcu-card); --hc-surface: var(--hcu-card);
+    --hc-surface-2: color-mix(in srgb, var(--hcu-card) 92%, var(--primary-text-color)); --hc-surface-3: color-mix(in srgb, var(--hcu-card) 84%, var(--primary-text-color));
+    --secondary-background-color: var(--hc-surface-2);
+  }
+  :host([data-hc-text]) {
+    --primary-text-color: var(--hcu-text); --secondary-text-color: color-mix(in srgb, var(--hcu-text) 64%, transparent); --disabled-text-color: color-mix(in srgb, var(--hcu-text) 38%, transparent);
+    --divider-color: color-mix(in srgb, var(--hcu-text) 10%, transparent); --hc-line: color-mix(in srgb, var(--hcu-text) 9%, transparent); --hc-soft: color-mix(in srgb, var(--hcu-text) 5%, transparent);
+  }
+  :host([data-hc-accent]) { --primary-color: var(--hcu-accent); --text-primary-color: var(--hcu-on-accent); }
+  :host([data-hc-card]) .hc-room { background: linear-gradient(180deg, var(--hc-surface-2), var(--hcu-card)); }
+  :host([data-hc-card]) .hc-hero { background: linear-gradient(120deg, color-mix(in srgb, var(--hc-hero, #9ca3af) 10%, var(--hc-surface-2)) 0%, var(--hcu-card) 60%); }
+  :host([data-hc-card]) .hc-room-ico { background: linear-gradient(145deg, color-mix(in srgb, var(--hc-accent) 30%, var(--hc-surface-3)), var(--hc-surface-2)); }
+  :host([data-hc-card]) .hc-target button { background: var(--hc-surface-3); color: var(--primary-text-color); }
+  :host([data-hc-card]) .hc-flow .box { fill: var(--hc-surface-2); }
+  :host([data-hc-card]) .hc-select option, :host([data-hc-card]) select option { background: var(--hc-surface-2); color: var(--primary-text-color); }
+  :host([data-hc-card]) .hc-kpi, :host([data-hc-card]) .hc-seg, :host([data-hc-card]) .hc-select, :host([data-hc-card]) .hc-modeswitch { background: var(--hc-soft); }
+  :host([data-hc-text]) .hc-modeswitch.on { color: var(--primary-text-color); }
+  :host([data-hc-accent]) .hc-modeswitch.on i { background: var(--hcu-accent); }
+  :host([data-hc-accent]) .hc-modeswitch.on i::after { background: var(--hcu-on-accent); box-shadow: none; }
+  :host([data-hc-accent]) .hc-seg button.on:not(.manual):not(.heat):not(.cool), :host([data-hc-accent]) .hc-chip.on { background: var(--hcu-accent); color: var(--hcu-on-accent); border-color: var(--hcu-accent); }
 `;
 
-const HC_ZONE_COLORS = ["#6366f1", "#0ea5e9", "#ec4899", "#14b8a6", "#f59e0b", "#8b5cf6", "#22c55e"];
+/** Own colours from settings.colors as host attributes + variables (1.1). */
+const hcLum = (hex) => { const n = parseInt(hex.slice(1), 16); const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+function hcApplyColors(el, snap) {
+  const col = snap?.settings?.colors || {};
+  for (const k of ["bg", "card", "text", "accent"]) {
+    const v = /^#[0-9a-f]{6}$/i.test(col[k] || "") ? col[k] : "";
+    if (v) { el.setAttribute(`data-hc-${k}`, ""); el.style.setProperty(`--hcu-${k}`, v); } else { el.removeAttribute(`data-hc-${k}`); el.style.removeProperty(`--hcu-${k}`); }
+  }
+  if (col.accent) el.style.setProperty("--hcu-on-accent", hcLum(col.accent) > 0.35 ? "#16181b" : "#ffffff"); else el.style.removeProperty("--hcu-on-accent");
+  const base = col.bg || col.card;
+  if (base) el.style.setProperty("color-scheme", hcLum(base) > 0.4 ? "light" : "dark"); else el.style.removeProperty("color-scheme");
+}
+
+const HC_ZONE_COLORS = ["#f97316", "#a78bfa", "#f472b6", "#2dd4bf", "#eab308", "#94a3b8", "#4ade80"];
+/** Series colours for rooms in charts and gauges (anthracite design: no blue). */
+const HC_PALETTE = ["#fb923c", "#e2e8f0", "#4ade80", "#a78bfa", "#f472b6", "#facc15", "#2dd4bf", "#f87171", "#94a3b8"];
+
+/** Room icon from its name (used when the Home Assistant area has no icon). */
+const HC_ROOM_ICONS = [
+  [/wohn|living|lounge|salon|séjour|sejour/i, "mdi:sofa-outline"], [/küche|kuche|kueche|kitchen|cuisine/i, "mdi:stove"],
+  [/ess|dining|salle à manger/i, "mdi:silverware-fork-knife"], [/schlaf|bed|chambre/i, "mdi:bed-outline"],
+  [/bad|bath|dusche|shower|salle de bain|salle d'eau/i, "mdi:shower"], [/wc|toilet|gäste-wc/i, "mdi:toilet"],
+  [/kind|kid|child|baby|nursery|enfant|bébé/i, "mdi:teddy-bear"], [/büro|buero|arbeit|office|bureau|study/i, "mdi:desk"],
+  [/flur|diele|hall|entrée|entree|corridor/i, "mdi:door"], [/gast|guest|invité/i, "mdi:bed-single-outline"],
+  [/keller|basement|cave/i, "mdi:stairs-down"], [/garage/i, "mdi:garage"], [/hobby|fitness|gym|sport/i, "mdi:dumbbell"],
+  [/wintergarten|terrasse|terasse|veranda/i, "mdi:flower-outline"], [/dach|attic|grenier/i, "mdi:home-roof"],
+];
+function hcRoomIcon(name) {
+  const hit = HC_ROOM_ICONS.find(([re]) => re.test(String(name || "")));
+  return hit ? hit[1] : "mdi:home-thermometer-outline";
+}
+
+
+/* ------------------------------------------------------------ room pictures
+ * Built-in illustrations (used until an own picture is uploaded) and the
+ * loader for uploaded pictures (served only to logged-in users).
+ */
+const HC_ART_KINDS = [
+  [/wohn|living|lounge|salon|séjour|sejour/i, "living"], [/küche|kuche|kueche|kitchen|cuisine/i, "kitchen"],
+  [/ess|dining|salle à manger/i, "dining"], [/schlaf|bed|chambre|gast|guest|invité/i, "bed"],
+  [/bad|bath|dusche|shower|salle de bain|salle d'eau|wc|toilet/i, "bath"],
+  [/kind|kid|child|baby|nursery|enfant|bébé/i, "kids"], [/büro|buero|arbeit|office|bureau|study/i, "office"],
+];
+const hcArtKind = (name) => (HC_ART_KINDS.find(([re]) => re.test(String(name || ""))) || [null, "hall"])[1];
+let hcArtSeq = 0;
+
+/** Illustrated room scene (SVG) – warm light in an anthracite room. */
+function hcRoomArt(name, kind = hcArtKind(name)) {
+  const id = `hca${++hcArtSeq}`;
+  const glow = (x, y, r, o = 0.55) => `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#${id}g)" opacity="${o}"/>`;
+  const lamp = (x, y) => `${glow(x, y + 8, 34)}<path d="M${x} 0V${y - 6}" stroke="#4a4f57" stroke-width="1.2"/><path d="M${x - 8} ${y + 2}L${x - 4} ${y - 6}H${x + 4}L${x + 8} ${y + 2}Z" fill="#ffcf8a"/>`;
+  const win = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#191b1f" stroke="#454a52" stroke-width="2"/><path d="M${x + w / 2} ${y}v${h}M${x} ${y + h * 0.45}h${w}" stroke="#454a52" stroke-width="1.5"/><circle cx="${x + w * 0.72}" cy="${y + h * 0.22}" r="3" fill="#e5e7eb" opacity=".55"/>`;
+  const rad = (x, y, w) => `<rect x="${x}" y="${y}" width="${w}" height="14" rx="2" fill="#5a6068"/>${Array.from({ length: Math.floor(w / 5) }, (_, i) => `<rect x="${x + 2 + i * 5}" y="${y + 1.5}" width="2.4" height="11" rx="1" fill="#6b727b"/>`).join("")}`;
+  const plant = (x, y) => `<path d="M${x - 5} ${y}h10l-2 10h-6z" fill="#6b5340"/><path d="M${x} ${y}c-8-6-9-14-4-18c2 6 4 10 4 18zM${x} ${y}c7-5 10-12 6-17c-3 5-5 10-6 17zM${x} ${y}c0-8 1-14 0-20" fill="#4d7c5a" stroke="#4d7c5a"/>`;
+  const scenes = {
+    living: `${win(14, 14, 34, 34)}${rad(16, 54, 30)}${glow(168, 40, 44, .6)}
+      <path d="M168 76V30" stroke="#4a4f57" stroke-width="1.5"/><path d="M160 30l3-9h10l3 9z" fill="#ffcf8a"/>
+      <ellipse cx="110" cy="80" rx="52" ry="5" fill="#3a3330"/>
+      <rect x="66" y="44" width="88" height="20" rx="6" fill="#6e5a52"/><rect x="62" y="56" width="96" height="16" rx="5" fill="#7d675e"/>
+      <rect x="62" y="52" width="10" height="22" rx="4" fill="#6e5a52"/><rect x="148" y="52" width="10" height="22" rx="4" fill="#6e5a52"/>
+      <rect x="78" y="47" width="22" height="12" rx="4" fill="#c2763b"/><rect x="118" y="47" width="22" height="12" rx="4" fill="#9a8a7c"/>${plant(190, 66)}`,
+    kitchen: `<rect x="10" y="10" width="180" height="20" rx="2" fill="#3b4047"/>${[0, 1, 2, 3, 4].map((i) => `<rect x="${12 + i * 36}" y="12" width="32" height="16" rx="1.5" fill="#444a52"/>`).join("")}
+      <rect x="10" y="30" width="180" height="22" fill="#2f3439"/>${lamp(70, 34)}${lamp(130, 34)}
+      <rect x="10" y="52" width="180" height="4" fill="#8a7a68"/><rect x="10" y="56" width="180" height="20" fill="#3b4047"/>
+      ${[0, 1, 2, 3, 4].map((i) => `<rect x="${12 + i * 36}" y="58" width="32" height="16" rx="1.5" fill="#444a52"/><rect x="${24 + i * 36}" y="61" width="8" height="1.6" rx=".8" fill="#9aa1aa"/>`).join("")}
+      <rect x="84" y="58" width="32" height="16" rx="1.5" fill="#1d2024" stroke="#555b63"/><rect x="88" y="62" width="24" height="9" rx="1" fill="#c2763b" opacity=".55"/>`,
+    dining: `${win(150, 12, 36, 36)}${lamp(90, 30)}
+      <rect x="46" y="52" width="88" height="5" rx="2" fill="#7a5f49"/><path d="M54 57v20M126 57v20" stroke="#6b5340" stroke-width="3"/>
+      ${[40, 140].map((x) => `<path d="M${x} 46v32M${x} 62h${x < 90 ? 10 : -10}v14" stroke="#555b63" stroke-width="3" fill="none"/>`).join("")}
+      <circle cx="78" cy="49" r="3" fill="#e5e7eb" opacity=".6"/><rect x="96" y="45" width="6" height="7" rx="1" fill="#c2763b"/>${plant(20, 66)}`,
+    bed: `<rect x="70" y="14" width="40" height="24" rx="1" fill="#3b4047" stroke="#555b63"/><path d="M74 34l10-10 8 7 6-5 8 8" stroke="#8a7a68" fill="none" stroke-width="1.5"/>
+      ${glow(38, 48, 30)}${glow(152, 48, 30)}<rect x="28" y="52" width="20" height="22" rx="2" fill="#4a4f57"/><rect x="142" y="52" width="20" height="22" rx="2" fill="#4a4f57"/>
+      <path d="M33 52l3-8h4l3 8z" fill="#ffcf8a"/><path d="M147 52l3-8h4l3 8z" fill="#ffcf8a"/>
+      <rect x="58" y="40" width="74" height="22" rx="4" fill="#5b5552"/><rect x="54" y="58" width="82" height="18" rx="4" fill="#e7e2da"/>
+      <rect x="62" y="50" width="28" height="10" rx="4" fill="#f3f0eb"/><rect x="100" y="50" width="28" height="10" rx="4" fill="#f3f0eb"/>
+      <path d="M54 64h82v8a4 4 0 0 1-4 4H58a4 4 0 0 1-4-4z" fill="#8c6a8f"/>`,
+    bath: `<ellipse cx="160" cy="30" rx="14" ry="18" fill="#2f3439" stroke="#8a8f96" stroke-width="2"/>${glow(160, 26, 26, .35)}
+      <rect x="146" y="52" width="28" height="24" rx="2" fill="#4a4f57"/><rect x="144" y="48" width="32" height="5" rx="2" fill="#e5e7eb"/>
+      <path d="M24 50h88v10a16 16 0 0 1-16 16H40a16 16 0 0 1-16-16z" fill="#e7e2da"/><rect x="22" y="47" width="92" height="5" rx="2.5" fill="#f3f0eb"/>
+      <path d="M100 47V30h8" stroke="#9aa1aa" stroke-width="2" fill="none"/>
+      <rect x="120" y="16" width="16" height="46" rx="2" fill="none" stroke="#6b727b" stroke-width="2"/>${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M120 ${22 + i * 7}h16" stroke="#6b727b" stroke-width="2"/>`).join("")}<rect x="122" y="26" width="12" height="16" rx="1.5" fill="#4f7a74"/>
+      ${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<path d="M${10 + i * 22} 0v46" stroke="#33383f" stroke-width=".8"/>`).join("")}`,
+    kids: `${win(150, 12, 34, 32)}${glow(40, 30, 30, .45)}
+      ${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${18 + i * 18} ${12 + (i % 2) * 4}l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z" fill="${["#facc15", "#fb923c", "#f472b6"][i % 3]}" opacity=".8"/>`).join("")}
+      <rect x="20" y="46" width="70" height="16" rx="4" fill="#e7e2da"/><rect x="20" y="56" width="70" height="18" rx="3" fill="#8a7a3c"/><rect x="16" y="38" width="6" height="38" rx="2" fill="#6b5340"/><rect x="88" y="44" width="6" height="32" rx="2" fill="#6b5340"/>
+      <circle cx="118" cy="62" r="9" fill="#a0764e"/><circle cx="118" cy="49" r="7" fill="#a0764e"/><circle cx="113" cy="43" r="2.6" fill="#a0764e"/><circle cx="123" cy="43" r="2.6" fill="#a0764e"/><circle cx="118" cy="51" r="2" fill="#5c4330"/>
+      <rect x="142" y="64" width="11" height="11" rx="1.5" fill="#fb923c"/><rect x="155" y="64" width="11" height="11" rx="1.5" fill="#4ade80"/><rect x="148" y="53" width="11" height="11" rx="1.5" fill="#facc15"/>`,
+    office: `<rect x="16" y="14" width="54" height="4" fill="#6b5340"/><rect x="16" y="32" width="54" height="4" fill="#6b5340"/>${[0, 1, 2, 3, 4, 5].map((i) => `<rect x="${18 + i * 6}" y="${4 + (i % 3)}" width="4.5" height="${10 - (i % 3)}" fill="${["#8a5a44", "#6e7681", "#8a7a3c"][i % 3]}"/>`).join("")}${plant(58, 22)}
+      ${glow(150, 36, 26, .5)}<path d="M146 50l8-14 6 4" stroke="#9aa1aa" stroke-width="2" fill="none"/><path d="M156 36l8-4 2 6z" fill="#ffcf8a"/>
+      <rect x="70" y="24" width="56" height="32" rx="2" fill="#15171a" stroke="#555b63" stroke-width="2"/><rect x="73" y="27" width="50" height="26" rx="1" fill="#2a2620"/><path d="M78 46l8-8 6 5 9-11 8 9" stroke="#fb923c" stroke-width="1.5" fill="none"/>
+      <path d="M98 56v6" stroke="#555b63" stroke-width="3"/><rect x="40" y="62" width="130" height="5" rx="2" fill="#7a5f49"/><path d="M48 67v11M162 67v11" stroke="#6b5340" stroke-width="3"/>`,
+    hall: `${win(150, 14, 30, 34)}${rad(150, 54, 30)}${lamp(100, 24)}
+      <rect x="20" y="16" width="34" height="60" rx="2" fill="#3b4047" stroke="#555b63" stroke-width="2"/><circle cx="48" cy="48" r="2" fill="#c9a26b"/>
+      <path d="M72 30h46" stroke="#6b5340" stroke-width="3"/>${[78, 94, 110].map((x) => `<circle cx="${x}" cy="33" r="1.8" fill="#9aa1aa"/>`).join("")}<path d="M76 34c-3 6-3 16 2 22h8c4-6 3-16-2-22z" fill="#6e5a52"/>
+      <rect x="66" y="62" width="60" height="6" rx="2" fill="#7a5f49"/><path d="M70 68v8M122 68v8" stroke="#6b5340" stroke-width="3"/>${plant(138, 66)}`,
+  };
+  return `<svg class="hc-art" viewBox="0 0 200 84" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs><linearGradient id="${id}w" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#2c3036"/><stop offset="1" stop-color="#22252a"/></linearGradient>
+    <radialGradient id="${id}g"><stop offset="0" stop-color="#ffb35c" stop-opacity=".9"/><stop offset="1" stop-color="#ffb35c" stop-opacity="0"/></radialGradient></defs>
+    <rect width="200" height="84" fill="url(#${id}w)"/><rect y="76" width="200" height="8" fill="#1b1d21"/><rect y="75" width="200" height="1.5" fill="#3a3f46"/>
+    ${scenes[kind] || scenes.hall}</svg>`;
+}
+
+/** Uploaded pictures: fetched with the user's login, kept as blob URLs. */
+const HC_IMG = new Map(); // name -> { url, pending, waiters }
+function hcImageUrl(hass, name, onLoad) {
+  if (!name || !hass) return null;
+  const hit = HC_IMG.get(name);
+  if (hit?.url) return hit.url;
+  if (hit?.pending) { if (onLoad) hit.waiters.add(onLoad); return null; }
+  const entry = { pending: true, waiters: new Set(onLoad ? [onLoad] : []) };
+  HC_IMG.set(name, entry);
+  const path = `/api/${HC_DOMAIN}/image/${encodeURIComponent(name)}`;
+  const req = hass.fetchWithAuth ? hass.fetchWithAuth(path) : fetch(path, { headers: { Authorization: `Bearer ${hass.auth?.data?.access_token || ""}` } });
+  req.then((r) => (r.ok ? r.blob() : Promise.reject(r.status)))
+    .then((b) => { entry.url = URL.createObjectURL(b); })
+    .catch(() => { entry.failed = true; })
+    .finally(() => { entry.pending = false; entry.waiters.forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); entry.waiters.clear(); });
+  return null;
+}
+
+/** Design: "anthracite" (own dark look, default) or "ha" (follow the Home Assistant theme). */
+const hcTheme = (snap) => (snap?.settings?.theme === "ha" ? "ha" : "anthracite");
+
+/** Ring gauge (0–100 %) with text in the middle. */
+function hcRing(pct, color, opts = {}) {
+  const size = opts.size || 84, sw = opts.stroke || 7, r = (size - sw) / 2 - 2, c = 2 * Math.PI * r;
+  const v = pct == null || Number.isNaN(Number(pct)) ? null : Math.max(0, Math.min(100, Number(pct)));
+  const off = v == null ? c : c * (1 - v / 100);
+  const mid = size / 2;
+  return `<svg class="hc-ring" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" style="--rc:${color}">
+    <circle cx="${mid}" cy="${mid}" r="${r}" class="trk" stroke-width="${sw}"/>
+    <circle cx="${mid}" cy="${mid}" r="${r}" class="arc" stroke-width="${sw}" stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${off.toFixed(2)}" transform="rotate(-90 ${mid} ${mid})"/>
+    ${opts.inner || ""}</svg>`;
+}
+
+/** Small area sparkline from [[t, v], …]. */
+let hcSparkSeq = 0;
+function hcSpark(pts, color, w = 120, h = 34) {
+  if (!pts || pts.length < 2) return "";
+  const id = `hcsp${++hcSparkSeq}`;
+  const ts = pts.map((p) => p[0]), vs = pts.map((p) => p[1]);
+  const t0 = Math.min(...ts), t1 = Math.max(...ts), lo = Math.min(...vs), hi = Math.max(...vs);
+  const span = hi - lo || 1;
+  const x = (t) => ((t - t0) / (t1 - t0 || 1)) * w, y = (v) => h - 3 - ((v - lo) / span) * (h - 8);
+  const xy = pts.map(([t, v]) => [x(t), y(v)]);
+  const line = hcSmoothPath(xy);
+  return `<svg class="hc-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+    <path d="${line} L${w},${h} L0,${h} Z" fill="url(#${id})" stroke="none"/><path d="${line}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+/** Smooth path through points (Catmull-Rom → cubic Bézier). */
+function hcSmoothPath(xy) {
+  if (!xy.length) return "";
+  let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`;
+  for (let i = 0; i < xy.length - 1; i++) {
+    const p0 = xy[i - 1] || xy[i], p1 = xy[i], p2 = xy[i + 1], p3 = xy[i + 2] || p2;
+    const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+    d += ` C${c1[0].toFixed(1)},${c1[1].toFixed(1)} ${c2[0].toFixed(1)},${c2[1].toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return d;
+}
 const hcZoneColor = (snap, zone) => (zone ? HC_ZONE_COLORS[Math.max(0, (snap.zones || []).findIndex((z) => z.id === zone.id)) % HC_ZONE_COLORS.length] : "#64748b");
 
 /** Room tile HTML (used by the card and the panel's overview). Compact, tablet-friendly. */
@@ -1283,9 +1656,14 @@ function hcRoomTile(room, snap, opts = {}) {
   const next = effAuto && !cool && room.next ? hcNextText(room.next) : "";
   const compact = opts.compact;
   const curve = opts.curve !== false && !compact && !cool;
+  const showImg = !compact && opts.images !== false && snap.settings?.room_images !== false;
+  const imgUrl = showImg && room.image ? hcImageUrl(opts.hass, room.image, opts.onImage) : null;
+  const banner = showImg ? `<div class="hc-room-img">${imgUrl ? `<img src="${hcEsc(imgUrl)}" alt="">` : hcRoomArt(room.name)}</div>` : "";
   return `
-  <div class="hc-room ${opts.clickable ? "clickable" : ""} ${room.unavailable ? "dim" : ""} ${effAuto ? "" : "paused"} ${compact ? "compact" : ""}" style="--hc-accent:${accent}" data-room="${key}">
+  <div class="hc-room ${opts.clickable ? "clickable" : ""} ${room.unavailable ? "dim" : ""} ${effAuto ? "" : "paused"} ${compact ? "compact" : ""} ${banner ? "has-img" : ""}" style="--hc-accent:${accent}" data-room="${key}">
+    ${banner}
     <div class="hc-room-head">
+      <span class="hc-room-ico"><ha-icon icon="${hcEsc(room.icon)}"></ha-icon></span>
       <div class="hc-room-name" title="${hcEsc(room.name)}">${hcEsc(room.name)}</div>
       ${room.humidity !== null && !compact ? `<span class="hc-hum">${hcFmt(room.humidity, 0)} %</span>` : ""}
       <button class="hc-modeswitch ${auto ? "on" : ""}" data-action="room-mode" data-room="${key}" data-mode="${auto ? "manual" : "auto"}" title="${auto ? "Automatik aktiv – klicken für Manuell" : "Manuell – klicken für Automatik"}"><i></i></button>
@@ -1331,7 +1709,7 @@ function hcZoneHead(group, snap, opts = {}) {
 
 /** Zones and rooms in one responsive grid: a Bereich spans as many columns as it has rooms (as far as they fit). */
 function hcZonesHtml(snap, groups, opts = {}) {
-  const tile = (r) => hcRoomTile(r, snap, { clickable: true, curve: opts.curve, compact: opts.compact });
+  const tile = (r) => hcRoomTile(r, snap, { clickable: true, curve: opts.curve, compact: opts.compact, images: opts.images, hass: opts.hass, onImage: opts.onImage });
   const max = opts.columns && opts.columns !== "auto" ? `--maxcols:${Number(opts.columns)}` : "";
   return `<div class="hc-zwrap"><div class="hc-zones ${opts.stack ? "stack" : ""}" style="${max}">${groups.map((g) => {
     const n = Math.max(1, g.rooms.length);
@@ -1685,7 +2063,7 @@ function hcLayoutHtml(snap, hass, opts = {}) {
   const all = rooms;
   if (opts.floor) rooms = rooms.filter((r) => (opts.floor === "_none" ? !r.floor : r.floor === opts.floor));
   const zoned = new Set((snap.zones || []).flatMap((z) => z.areas));
-  const look = { curve: d.show_curve !== false, compact: !!d.compact, columns: d.columns || "auto", stack: d.zones_side_by_side === false };
+  const look = { curve: d.show_curve !== false, compact: !!d.compact, columns: d.columns || "auto", stack: d.zones_side_by_side === false, hass, images: opts.images, onImage: opts.onImage };
   const out = [];
   let groups = [];
   const flush = () => { if (groups.length) out.push(hcZonesHtml(snap, groups, look)); groups = []; };
@@ -1836,6 +2214,7 @@ window.HeatingCaptain = Object.assign(window.HeatingCaptain || {}, {
   layoutCatalog: hcLayoutCatalog, defaultLayout: hcDefaultLayout, layoutHtml: hcLayoutHtml,
   headerHtml: hcHeaderHtml, heroHtml: hcHeroHtml, handleAction: hcHandleAction, handleChange: hcHandleChange,
   nextText: hcNextText, SHARED_CSS: HC_SHARED_CSS, WEATHER: HC_WEATHER,
+  modeSeg: hcModeSeg, theme: hcTheme, applyColors: hcApplyColors, roomArt: hcRoomArt, imageUrl: hcImageUrl, roomIcon: hcRoomIcon, ring: hcRing, spark: hcSpark, smoothPath: hcSmoothPath, PALETTE: HC_PALETTE,
   t: hcT, translate: hcTranslate, setLang: hcSetLang, logo: hcLogo, lang: () => HC_LANG,
   collectMissing: (on = true) => (HC_MISSING = on ? new Set() : null), missing: () => HC_MISSING,
 });
@@ -1947,7 +2326,7 @@ class HeatingCaptainCard extends HTMLElement {
       const filtered = c.zone || c.floor || (c.areas && c.areas.length) || c.layout === false;
       if (!filtered) {
         // Layout from Heating Captain → Dashboard (elements, order, hidden rooms).
-        body = `<div class="hc-stack">${hcLayoutHtml(snap, this._hass, { title: c.title, floor: this._floor || "" }) || `<div class="hc-empty">${hcT("Keine Räume mit Thermostat.")}</div>`}</div>`;
+        body = `<div class="hc-stack">${hcLayoutHtml(snap, this._hass, { title: c.title, floor: this._floor || "", images: c.show_images !== false, onImage: () => this._render() }) || `<div class="hc-empty">${hcT("Keine Räume mit Thermostat.")}</div>`}</div>`;
       } else {
       let rooms = hcRooms(snap, this._hass, c.areas);
       let zoneFilter = null;
@@ -1962,7 +2341,7 @@ class HeatingCaptainCard extends HTMLElement {
       const allRooms = rooms;
       const floorBar = !c.floor && c.show_floors !== false ? hcFloorChips(snap, rooms, this._floor || "") : "";
       if (floorBar && this._floor) rooms = rooms.filter((r) => (this._floor === "_none" ? !r.floor : r.floor === this._floor));
-      const look = { curve: c.show_curve, compact: c.compact, columns: c.columns };
+      const look = { curve: c.show_curve, compact: c.compact, columns: c.columns, hass: this._hass, images: c.show_images !== false, onImage: () => this._render() };
       let grid;
       if (!rooms.length) grid = `<div class="hc-empty">${c.zone && !zoneFilter ? `Bereich „${hcEsc(c.zone)}“ nicht gefunden.` : "Keine Räume mit Thermostat."}</div>`;
       else if (zoneFilter) grid = hcZonesHtml(snap, [{ zone: zoneFilter, rooms }], look);
@@ -1974,9 +2353,15 @@ class HeatingCaptainCard extends HTMLElement {
       body = `<div class="hc-stack">${hero}${floorBar}${grid}</div>`;
       }
     }
+    this.setAttribute("data-hc-theme", hcTheme(this._snap));
+    hcApplyColors(this, this._snap);
     this.shadowRoot.innerHTML = `
       <style>${HC_SHARED_CSS}
         ha-card { padding: 0; background: transparent; border: 0; box-shadow: none; }
+        :host([data-hc-theme="anthracite"]) ha-card { display: block; padding: 12px; border-radius: 20px; color: var(--primary-text-color);
+          background: radial-gradient(120% 80% at 100% 0%, #2a2e34 0%, transparent 55%), linear-gradient(160deg, #1d2024, #15171a); border: 1px solid rgba(255,255,255,.06); box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+        :host([data-hc-card]) ha-card { background: var(--hcu-card); color: var(--primary-text-color); }
+        :host([data-hc-bg]:not([data-hc-card])) ha-card { background: var(--hcu-bg); }
         .title { font-size: 18px; font-weight: 600; margin: 2px; display: flex; align-items: center; gap: 8px; }
         .hc-empty { padding: 12px; }
       </style>
