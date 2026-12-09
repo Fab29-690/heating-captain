@@ -70,6 +70,7 @@ from .const import (
     STORAGE_VERSION,
     VERSION,
     COLOR_KEYS,
+    HOME_WIDGETS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -1018,7 +1019,7 @@ class HeatingHub:
             elif isinstance(default, dict):
                 if not isinstance(value, dict):
                     raise ValueError(key)
-                value = self._clean_dashboard(value) if key == "dashboard" else self._clean_statistics(value) if key == "statistics" else self._clean_colors(value) if key == "colors" else dict(value)
+                value = self._clean_dashboard(value) if key == "dashboard" else self._clean_statistics(value) if key == "statistics" else self._clean_colors(value) if key == "colors" else self._clean_home(value) if key == "home" else dict(value)
             else:
                 value = type(default)(value)
             merged[key] = value
@@ -1134,6 +1135,48 @@ class HeatingHub:
                     raise ValueError(entity)
                 circuit[key] = entity
             out.append(circuit)
+        return out
+
+    @staticmethod
+    def _clean_home(value: dict[str, Any]) -> dict[str, Any]:
+        """Start page: own title/subtitle and the widget layout from the editor."""
+        out: dict[str, Any] = {
+            "title": str(value.get("title") or "").strip()[:60],
+            "subtitle": str(value.get("subtitle") or "").strip()[:140],
+            "header_art": value.get("header_art") if value.get("header_art") in ("house", "flat", "none") else ("none" if value.get("header_art") is False else "house"),
+        }
+        if isinstance(value.get("widgets"), list):
+            widgets, seen = [], set()
+            for raw in value["widgets"][:40]:
+                if not isinstance(raw, dict) or raw.get("type") not in HOME_WIDGETS:
+                    continue
+                wid = str(raw.get("id") or raw["type"])[:40]
+                if wid in seen or not re.fullmatch(r"[A-Za-z0-9_\-]+", wid):
+                    continue
+                seen.add(wid)
+                size = raw.get("size", 3)
+                w = {
+                    "id": wid,
+                    "type": raw["type"],
+                    "area": "side" if raw.get("area") == "side" else "main",
+                    "size": size if size in (1, 2, 3) else 3,
+                    "tall": bool(raw.get("tall", False)),
+                    "min": bool(raw.get("min", False)),
+                }
+                if raw["type"] in ("note", "entities"):
+                    w["title"] = str(raw.get("title") or "").strip()[:60]
+                if raw["type"] == "note":
+                    w["text"] = str(raw.get("text") or "")[:2000]
+                if raw["type"] in ("entities", "trend"):
+                    w["entities"] = [str(e) for e in (raw.get("entities") or []) if isinstance(e, str) and "." in e][:16]
+                if raw["type"] == "trend":
+                    w["title"] = str(raw.get("title") or "").strip()[:60]
+                    w["hours"] = raw.get("hours") if raw.get("hours") in (6, 24, 48, 168) else 24
+                    w["custom"] = bool(raw.get("custom", False))
+                if raw["type"] == "kpis":
+                    w["items"] = [str(i)[:20] for i in (raw.get("items") or []) if isinstance(i, str)][:8]
+                widgets.append(w)
+            out["widgets"] = widgets
         return out
 
     @staticmethod

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "heating_captain"
 NAME = "Heating Captain"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 PANEL_URL = "heating-captain"
 PANEL_ELEMENT = "heating-captain-panel"
@@ -39,6 +39,7 @@ DEFAULT_SETTINGS = {
     # Design: "anthracite" (own dark look) or "ha" (follow the Home Assistant theme).
     "theme": "anthracite",
     "colors": {},
+    "home": {},
     # Pictures in the room tiles (own picture or the built-in illustration).
     "room_images": True,
     # --- Heizen / Kühlen
@@ -175,3 +176,6 @@ FALLBACK_SCHEDULE = DEFAULT_SCHEDULES["komfort"]
 
 # Own colours (1.1): stored centrally, so they apply to every user.
 COLOR_KEYS = ("bg", "card", "text", "accent")
+
+# Start page editor (1.2): widgets of the Heating Captain dashboard.
+HOME_WIDGETS = ("contacts", "kpis", "notices", "rooms", "circuits", "quick", "trend", "weather", "saving", "status", "energy", "brand", "note", "entities")

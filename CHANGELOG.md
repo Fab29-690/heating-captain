@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+Start page editor, windows & doors live.
+
+- Design your own start page like in an editor: drag tiles into the main area or the side column,
+  change their size, hide them or add new ones (key figures, notices and presence, rooms, heating
+  circuits, quick access, temperature history, energy, weather, windows & doors, energy saving,
+  system status, logo, notes and values from Home Assistant).
+- Own heading and subtitle; header picture: house, flat, own photo or none.
+- Design, colours and pictures moved to Settings → Dashboard.
+- Windows & doors: open contacts are counted directly and a new tile shows which windows and doors
+  are open right now.
+
 ## 1.1.0
 
 New anthracite design.

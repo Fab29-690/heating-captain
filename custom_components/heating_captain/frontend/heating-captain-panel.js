@@ -33,7 +33,7 @@ class HeatingCaptainPanel extends HTMLElement {
     if (first) this._connect();
     // Live temperatures: refresh lightly, never while editing/dragging.
     const now = Date.now();
-    if (this._snap && !this._drag && ["overview", "flow", "rooms", "circuits", "energy", "messages"].includes(this._tab) && !this._plantEdit && !this._circDirty && !this._eEdit && now - this._lastLive > 5000 && !this._inputFocused()) {
+    if (this._snap && !this._drag && ["overview", "flow", "rooms", "circuits", "energy", "messages"].includes(this._tab) && !this._plantEdit && !this._circDirty && !this._eEdit && !this._homeEdit && now - this._lastLive > 5000 && !this._inputFocused()) {
       this._lastLive = now;
       this._render();
     }
@@ -229,45 +229,345 @@ class HeatingCaptainPanel extends HTMLElement {
     const groups = H.zoneGroups(snap, rooms);
     const out = snap.settings.outdoor_entity ? "" : `<div class="hint"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon><span>Tipp: Unter <a href="#" data-gotab="settings">Einstellungen</a> eine Wetter-Entität oder einen Außenfühler wählen, dann siehst du hier die Außentemperatur.</span></div>`;
     const profSel = `<select class="hc-select" data-global-profile title="Aktives Profil">${snap.profiles.map((p) => `<option value="${H.esc(p.id)}" ${p.id === snap.active_profile ? "selected" : ""}>${H.esc(p.name)}</option>`).join("")}</select>`;
-    const hours = this._trendH || 24;
+    const ctx = { all, rooms, groups, floorBar, out, profSel };
+    const E = this._homeEdit;
+    const widgets = E ? E.widgets : this._homeWidgets();
+    const main = widgets.filter((w) => w.area !== "side"), side = widgets.filter((w) => w.area === "side");
+    const render = (w) => this._widget(w, ctx);
     return `
-      <div class="dash">
-        <div class="dmain">
-          <div class="kpirow">${this._dashKpis(all)}</div>
-          ${this._overrideBanner()}
-          ${H.presenceHtml(snap)}
-          ${out}
-          <div class="drow r2">
-            <section class="card pc roomsc">
-              <div class="chead"><span class="cico"><ha-icon icon="mdi:home-thermometer-outline"></ha-icon></span><span class="ct">Räume & Bereiche</span><span class="grow"></span>
-                <div class="cctl">${H.seasonSeg(snap)}${H.modeSeg(snap)}${profSel}</div></div>
-              ${floorBar}
-              ${groups.length ? H.zonesHtml(snap, groups, { hass: this._hass, onImage: () => this._render() }) : `<div class="msg">Keine Räume mit Thermostat${this._floor ? " auf dieser Etage" : ""}.</div>`}
-            </section>
-            <div class="dcol">
-              <section class="card pc circc">
-                <div class="chead"><span class="cico" style="--ci:#fb923c"><ha-icon icon="mdi:heating-coil"></ha-icon></span><span class="ct">Heizkreise</span><span class="grow"></span><a href="#" class="more" data-gotab="circuits"><span>Alle</span><ha-icon icon="mdi:chevron-right"></ha-icon></a></div>
-                ${this._gauges()}
-              </section>
-              <section class="card pc quickc">
-                <div class="chead"><span class="cico" style="--ci:#facc15"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span><span class="ct">Schnellzugriff</span></div>
-                ${this._quick()}
-              </section>
-            </div>
-          </div>
-          <section class="card pc trendc">
-            <div class="chead"><span class="cico" style="--ci:#a78bfa"><ha-icon icon="mdi:chart-line"></ha-icon></span><span class="ct">Temperaturverlauf</span><span class="grow"></span>
-              <div class="hc-seg small">${[[6, "6 h"], [24, "24 h"], [168, "7 Tage"]].map(([h, l]) => `<button class="${hours === h ? "on" : ""}" data-trend="${h}">${l}</button>`).join("")}</div></div>
-            ${this._trendChart(all, hours)}
-          </section>
-        </div>
-        <aside class="dside">
-          ${this._weatherCard()}
-          ${this._saveCard()}
-          ${this._statusCard()}
-          <div class="card pc brandc"><span class="blogo">${H.logo(54)}</span><div><div class="bt" data-notr>Heating Captain</div><div class="bs" data-notr>Smart. Efficient. Comfortable.</div></div><svg class="wave" viewBox="0 0 300 60" preserveAspectRatio="none"><path d="M0,45 C60,20 120,60 190,35 C240,18 270,30 300,22 L300,60 L0,60 Z"/></svg></div>
-        </aside>
+      ${E ? this._homeBar() : ""}
+      <div class="dash ${E ? "editing" : ""}">
+        <div class="dmain wgrid" data-warea="main">${main.map(render).join("")}${E ? `<div class="wdrop">Widgets hierher ziehen</div>` : ""}</div>
+        <aside class="dside" data-warea="side">${side.map(render).join("")}${E ? `<div class="wdrop">Widgets hierher ziehen</div>` : ""}</aside>
       </div>`;
+  }
+
+  // ------------------------------------------------ Startseite gestalten (1.2)
+
+  _homeDefault() {
+    return [
+      { id: "kpis", type: "kpis", area: "main", size: 3 },
+      { id: "notices", type: "notices", area: "main", size: 3 },
+      { id: "rooms", type: "rooms", area: "main", size: 2, tall: true },
+      { id: "circuits", type: "circuits", area: "main", size: 1 },
+      { id: "quick", type: "quick", area: "main", size: 1 },
+      { id: "trend", type: "trend", area: "main", size: 3, hours: 24 },
+      { id: "weather", type: "weather", area: "side", size: 1 },
+      { id: "contacts", type: "contacts", area: "side", size: 1 },
+      { id: "saving", type: "saving", area: "side", size: 1 },
+      { id: "status", type: "status", area: "side", size: 1 },
+    ];
+  }
+
+  _homeCfg() { return this._snap.settings.home || {}; }
+
+  _homeWidgets() {
+    const w = this._homeCfg().widgets;
+    return Array.isArray(w) ? w : this._homeDefault();
+  }
+
+  /** Catalogue of all widget types: name, icon, default area/size, single = only once. */
+  _homeTypes() {
+    return {
+      kpis: { name: "Kennzahlen", icon: "mdi:view-grid-outline", size: 3 },
+      notices: { name: "Hinweise und Anwesenheit", icon: "mdi:bell-outline", size: 3 },
+      rooms: { name: "Räume & Bereiche", icon: "mdi:home-thermometer-outline", size: 2, tall: true },
+      circuits: { name: "Heizkreise", icon: "mdi:heating-coil", size: 1 },
+      quick: { name: "Schnellzugriff", icon: "mdi:lightning-bolt", size: 1 },
+      trend: { name: "Temperaturverlauf", icon: "mdi:chart-line", size: 3 },
+      energy: { name: "Energie", icon: "mdi:flash-outline", size: 3 },
+      weather: { name: "Wetter", icon: "mdi:weather-partly-cloudy", area: "side" },
+      contacts: { name: "Fenster & Türen", icon: "mdi:window-open-variant", area: "side" },
+      saving: { name: "Energiesparen", icon: "mdi:leaf", area: "side" },
+      status: { name: "Systemstatus", icon: "mdi:shield-check-outline", area: "side" },
+      brand: { name: "Heating-Captain-Logo", icon: "mdi:image-outline", area: "side" },
+      note: { name: "Notiz", icon: "mdi:note-text-outline", size: 1, multi: true },
+      entities: { name: "Werte aus Home Assistant", icon: "mdi:format-list-bulleted", size: 1, multi: true },
+    };
+  }
+
+  _kpiCatalog() {
+    return [["out", "Außentemperatur"], ["supply", "Vorlauftemperatur"], ["power", "Wärmepumpe / Leistung"], ["energy", "Energie heute"], ["indoor", "Ø Innentemperatur"], ["heating", "Räume heizen"], ["presence", "Anwesenheit"], ["windows", "Fenster & Türen offen"], ["profile", "Aktives Profil"]];
+  }
+
+  _chead(icon, color, title, extra = "", notr = false) {
+    return `<div class="chead"><span class="cico" ${color ? `style="--ci:${color}"` : ""}><ha-icon icon="${icon}"></ha-icon></span><span class="ct" ${notr ? "data-notr" : ""}>${notr ? this.H.esc(title) : title}</span><span class="grow"></span>${extra}</div>`;
+  }
+
+  /** One widget, wrapped for the grid (and with its toolbar in edit mode). */
+  _widget(w, ctx) {
+    const H = this.H;
+    const E = this._homeEdit;
+    const T = this._homeTypes()[w.type] || { name: w.type, icon: "mdi:help" };
+    const title = (w.type === "note" || w.type === "entities" || w.type === "trend") && w.title ? w.title : null;
+    const open = this._wOpen?.has(w.id);
+    let body;
+    if (w.min && !E && !open) {
+      body = `<button class="card pc wmin" data-wopen="${H.esc(w.id)}"><span class="cico"><ha-icon icon="${T.icon}"></ha-icon></span><span class="ct" ${title ? "data-notr" : ""}>${title ? H.esc(title) : T.name}</span><span class="grow"></span><ha-icon icon="mdi:chevron-down"></ha-icon></button>`;
+    } else body = this._widgetBody(w, ctx, T, title, open);
+    if (!E && !body) return "";
+    const cls = `w s${w.area === "side" ? 1 : w.size || 3} ${w.tall && w.area !== "side" ? "tall" : ""} ${w.min ? "ismin" : ""}`;
+    if (!E) return `<div class="${cls}" data-w="${H.esc(w.id)}">${body}</div>`;
+    const sizes = w.area === "side" ? "" : `<span class="wsz">${[[1, "S"], [2, "M"], [3, "L"]].map(([n, l]) => `<button class="${(w.size || 3) === n ? "on" : ""}" data-wsize="${H.esc(w.id)}|${n}" title="Breite">${l}</button>`).join("")}</span>
+      <button class="icon plain ${w.tall ? "on" : ""}" data-wtall="${H.esc(w.id)}" title="Doppelte Höhe"><ha-icon icon="mdi:arrow-expand-vertical"></ha-icon></button>`;
+    const cfg = ["note", "entities", "trend", "kpis"].includes(w.type) ? `<button class="icon plain ${E.open === w.id ? "on" : ""}" data-wcfg="${H.esc(w.id)}" title="Inhalt bearbeiten"><ha-icon icon="mdi:pencil-outline"></ha-icon></button>` : "";
+    return `<div class="${cls}" data-w="${H.esc(w.id)}">
+      <div class="wtools">
+        <span class="whandle" title="Ziehen zum Verschieben"><ha-icon icon="mdi:drag"></ha-icon></span>
+        <span class="wname"><ha-icon icon="${T.icon}"></ha-icon><span>${T.name}</span></span>
+        <span class="grow"></span>
+        ${cfg}${sizes}
+        <button class="icon plain ${w.min ? "on" : ""}" data-wmin="${H.esc(w.id)}" title="Minimieren"><ha-icon icon="${w.min ? "mdi:arrow-expand" : "mdi:arrow-collapse"}"></ha-icon></button>
+        <button class="icon" data-wdel="${H.esc(w.id)}" title="Entfernen"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      ${E.open === w.id ? this._widgetCfg(w) : ""}
+      <div class="wbody">${body || `<div class="card pc wempty"><ha-icon icon="${T.icon}"></ha-icon><span>Zurzeit nichts anzuzeigen</span></div>`}</div>
+    </div>`;
+  }
+
+  _widgetBody(w, ctx, T, title, open) {
+    const H = this.H;
+    const snap = this._snap;
+    const collapse = open ? `<button class="icon plain" data-wopen="${H.esc(w.id)}" title="Minimieren"><ha-icon icon="mdi:chevron-up"></ha-icon></button>` : "";
+    switch (w.type) {
+      case "kpis": return `<div class="kpirow">${this._dashKpis(ctx.all, w.items)}</div>`;
+      case "notices": { const html = `${this._overrideBanner()}${H.presenceHtml(snap)}${ctx.out}`; return html.trim() ? `<div class="wstack">${html}</div>` : ""; }
+      case "rooms": return `<section class="card pc roomsc">
+          ${this._chead(T.icon, "", "Räume & Bereiche", `<div class="cctl">${H.seasonSeg(snap)}${H.modeSeg(snap)}${ctx.profSel}</div>${collapse}`)}
+          ${ctx.floorBar}
+          ${ctx.groups.length ? H.zonesHtml(snap, ctx.groups, { hass: this._hass, onImage: () => this._render() }) : `<div class="msg">Keine Räume mit Thermostat${this._floor ? " auf dieser Etage" : ""}.</div>`}
+        </section>`;
+      case "circuits": return `<section class="card pc circc">${this._chead(T.icon, "#fb923c", "Heizkreise", `<a href="#" class="more" data-gotab="circuits"><span>Alle</span><ha-icon icon="mdi:chevron-right"></ha-icon></a>${collapse}`)}${this._gauges()}</section>`;
+      case "quick": return `<section class="card pc quickc">${this._chead(T.icon, "#facc15", "Schnellzugriff", collapse)}${this._quick()}</section>`;
+      case "trend": {
+        const hours = this._trendHw?.[w.id] || w.hours || 24;
+        return `<section class="card pc trendc">${this._chead(T.icon, "#a78bfa", title || "Temperaturverlauf", `<div class="hc-seg small">${[[6, "6 h"], [24, "24 h"], [48, "48 h"], [168, "7 Tage"]].map(([h, l]) => `<button class="${hours === h ? "on" : ""}" data-trend="${H.esc(w.id)}|${h}">${l}</button>`).join("")}</div>${collapse}`, !!title)}
+          ${this._trendChart(ctx.all, hours, w)}</section>`;
+      }
+      case "energy": { const e = this._energySummary(); return e || ""; }
+      case "contacts": return this._contactsCard(collapse);
+      case "weather": return this._weatherCard();
+      case "saving": return this._saveCard();
+      case "status": return this._statusCard();
+      case "brand": return `<div class="card pc brandc"><span class="blogo">${H.logo(54)}</span><div><div class="bt" data-notr>Heating Captain</div><div class="bs" data-notr>Smart. Efficient. Comfortable.</div></div><svg class="wave" viewBox="0 0 300 60" preserveAspectRatio="none"><path d="M0,45 C60,20 120,60 190,35 C240,18 270,30 300,22 L300,60 L0,60 Z"/></svg></div>`;
+      case "note": {
+        const text = H.esc(w.text || "").replace(/\n/g, "<br>");
+        return `<section class="card pc notec">${this._chead(T.icon, "#fde047", title || H.t("Notiz"), collapse, !!title)}<div class="ntext" data-notr>${text || `<span class="sub">${H.t("Noch kein Text.")}</span>`}</div></section>`;
+      }
+      case "entities": {
+        const rows = (w.entities || []).map((id) => {
+          const st = this._hass.states[id];
+          if (!st) return `<div class="erow off"><ha-icon icon="mdi:help-circle-outline"></ha-icon><span class="grow" data-notr>${H.esc(id)}</span><span>${H.t("nicht verfügbar")}</span></div>`;
+          const u = st.attributes.unit_of_measurement || "";
+          const n = Number(st.state);
+          const val = !Number.isNaN(n) && st.state !== "" ? `${H.fmt(n, Math.abs(n) >= 100 ? 0 : 1)}${u ? ` ${H.esc(u)}` : ""}` : H.esc(this._stateText(st));
+          return `<button class="erow" data-more="${H.esc(id)}"><ha-icon icon="${H.esc(st.attributes.icon || this._domainIcon(st))}"></ha-icon><span class="grow" data-notr>${H.esc(this._name(id))}</span><b data-notr>${val}</b></button>`;
+        }).join("");
+        return `<section class="card pc entc">${this._chead(T.icon, "#38bdf8", title || H.t("Werte"), collapse, !!title)}${rows || `<div class="sub">${H.t("Noch keine Werte ausgewählt.")}</div>`}</section>`;
+      }
+    }
+    return "";
+  }
+
+  /** All window and door contacts from Settings → Windows & doors (per thermostat and per zone), read live. */
+  _contacts() {
+    const snap = this._snap, hass = this._hass;
+    const seen = new Map();
+    const add = (id, where) => {
+      if (seen.has(id)) return;
+      const st = hass.states[id];
+      const dc = st?.attributes?.device_class;
+      const open = !!st && ["on", "open", "opening", "true"].includes(String(st.state).toLowerCase());
+      seen.set(id, { id, name: this._name(id), where, open, door: ["door", "garage_door"].includes(dc) || /tuer|tür|door/i.test(id), since: st?.last_changed ? new Date(st.last_changed) : null, missing: !st });
+    };
+    for (const t of snap.thermostats) for (const id of t.windows || []) add(id, t.area_id ? this._areaName(t.area_id) : this._name(t.entity_id));
+    for (const z of snap.zones || []) for (const id of z.windows || []) add(id, z.name);
+    return [...seen.values()];
+  }
+
+  _contactsCard(collapse = "") {
+    const H = this.H;
+    const cts = this._contacts();
+    if (!cts.length) return `<section class="card pc ctc">${this._chead("mdi:window-closed-variant", "#38bdf8", "Fenster & Türen", collapse)}<div class="sub">Noch keine Fenster- oder Türkontakte. <a href="#" data-gotab="settings/windows">Einstellungen → Fenster & Türen</a></div></section>`;
+    const open = cts.filter((c) => c.open).sort((a, b) => (a.since || 0) - (b.since || 0));
+    const closed = cts.filter((c) => !c.open);
+    const row = (c) => `<button class="erow ${c.open ? "open" : ""} ${c.missing ? "off" : ""}" data-more="${H.esc(c.id)}">
+        <ha-icon icon="${c.door ? (c.open ? "mdi:door-open" : "mdi:door-closed") : c.open ? "mdi:window-open-variant" : "mdi:window-closed-variant"}"></ha-icon>
+        <span class="grow"><span data-notr>${H.esc(c.name)}</span><small data-notr>${H.esc(c.where || "")}</small></span>
+        <b>${c.missing ? H.t("nicht verfügbar") : c.open ? `${H.t(c.door ? "Tür offen" : "offen")}${c.since ? ` <small data-notr>${H.esc(this._clock(c.since))}</small>` : ""}` : H.t("zu")}</b></button>`;
+    const summary = open.length ? H.t("{n} von {m} offen", { n: open.length, m: cts.length }) : H.t("Alle {m} geschlossen", { m: cts.length });
+    return `<section class="card pc ctc entc">${this._chead(open.length ? "mdi:window-open-variant" : "mdi:window-closed-variant", "#38bdf8", "Fenster & Türen", `<span class="badge ${open.length ? "warn" : ""}">${summary}</span>${collapse}`)}
+      ${open.map(row).join("")}
+      ${closed.length ? `<details class="ctclosed" ${open.length ? "" : "open"}><summary>${H.t("Geschlossen")} (${closed.length})</summary>${closed.map(row).join("")}</details>` : ""}</section>`;
+  }
+
+  _stateText(st) {
+    const map = { on: "an", off: "aus", open: "offen", closed: "geschlossen", home: "zu Hause", not_home: "abwesend", unavailable: "nicht verfügbar", unknown: "unbekannt" };
+    return this.H.t(map[st.state] || st.state);
+  }
+
+  _domainIcon(st) {
+    const d = st.entity_id.split(".")[0], dc = st.attributes.device_class;
+    if (dc === "temperature") return "mdi:thermometer";
+    if (dc === "humidity") return "mdi:water-percent";
+    if (dc === "power") return "mdi:flash";
+    if (dc === "energy") return "mdi:lightning-bolt";
+    if (dc === "window" || dc === "door" || dc === "opening") return st.state === "on" ? "mdi:window-open-variant" : "mdi:window-closed-variant";
+    return { climate: "mdi:thermostat", weather: "mdi:weather-partly-cloudy", person: "mdi:account", switch: "mdi:toggle-switch-outline", light: "mdi:lightbulb-outline", binary_sensor: "mdi:checkbox-blank-circle-outline", input_boolean: "mdi:toggle-switch-outline", sun: "mdi:white-balance-sunny" }[d] || "mdi:eye-outline";
+  }
+
+  /** Settings drawer inside a widget in edit mode. */
+  _widgetCfg(w) {
+    const H = this.H;
+    const id = H.esc(w.id);
+    const chips = (list, attr) => `<div class="schips">${(list || []).map((e, j) => `<span class="schip" style="border-left:3px solid ${H.PALETTE[j % H.PALETTE.length]}"><span data-notr>${H.esc(this._name(e))}</span><button class="icon" data-${attr}="${id}|${H.esc(e)}" title="Entfernen"><ha-icon icon="mdi:close"></ha-icon></button></span>`).join("")}</div>`;
+    if (w.type === "note") return `<div class="wcfg"><label class="field">Titel<input type="text" data-wf="${id}|title" value="${H.esc(w.title || "")}" placeholder="${H.t("Notiz")}"></label>
+      <label class="field">Text<textarea rows="4" data-wf="${id}|text" placeholder="${H.t("z. B. Heizung wird am Montag gewartet.")}">${H.esc(w.text || "")}</textarea></label></div>`;
+    if (w.type === "entities") {
+      const opts = this._entityOptions((st) => !(w.entities || []).includes(st.entity_id), "", { prefer: (st) => ["temperature", "humidity", "power", "energy", "window", "door"].includes(st.attributes?.device_class) || /^(climate|weather|person)\./.test(st.entity_id), preferLabel: "Temperatur, Leistung, Energie" });
+      return `<div class="wcfg"><label class="field">Titel<input type="text" data-wf="${id}|title" value="${H.esc(w.title || "")}" placeholder="${H.t("Werte")}"></label>
+        ${chips(w.entities, "wfrm")}<select class="addsel" data-wfadd="${id}"><option value="">${H.t("+ Wert hinzufügen …")}</option>${opts}</select></div>`;
+    }
+    if (w.type === "trend") {
+      const opts = this._entityOptions((st) => !(w.entities || []).includes(st.entity_id) && (/^(climate|weather)\./.test(st.entity_id) || (st.entity_id.startsWith("sensor.") && st.attributes?.unit_of_measurement && !Number.isNaN(Number(st.state)))), "", { prefer: (st) => /^(climate|weather)\./.test(st.entity_id) || ["temperature", "power", "energy", "humidity"].includes(st.attributes?.device_class), preferLabel: "Temperatur, Leistung, Energie" });
+      return `<div class="wcfg">
+        <div class="row wrap gap"><label class="field grow">Titel<input type="text" data-wf="${id}|title" value="${H.esc(w.title || "")}" placeholder="${H.t("Temperaturverlauf")}"></label>
+          <label class="field">Standard-Zeitraum<select data-wf="${id}|hours">${[[6, "6 h"], [24, "24 h"], [48, "48 h"], [168, "7 Tage"]].map(([h, l]) => `<option value="${h}" ${(w.hours || 24) === h ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
+        <label class="check block"><input type="radio" name="tr-${id}" data-wtc="${id}|0" ${w.custom ? "" : "checked"}><span><b>Alle Räume</b> <span class="sub">${H.t("Ist-Temperatur jedes Raums (bis 8)")}</span></span></label>
+        <label class="check block"><input type="radio" name="tr-${id}" data-wtc="${id}|1" ${w.custom ? "checked" : ""}><span><b>Eigene Auswahl</b> <span class="sub">${H.t("Räume, Außentemperatur, Vorlauf oder beliebige Sensoren")}</span></span></label>
+        ${w.custom ? `${chips(w.entities, "wfrm")}${(w.entities || []).length < 8 ? `<select class="addsel" data-wfadd="${id}"><option value="">${H.t("+ Wert hinzufügen …")}</option>${opts}</select>` : ""}` : ""}</div>`;
+    }
+    if (w.type === "kpis") {
+      const sel = w.items && w.items.length ? w.items : null;
+      return `<div class="wcfg"><div class="sub">${H.t("Wähle die Kacheln und ihre Reihenfolge. Ohne Auswahl zeigt Heating Captain die vier passendsten.")}</div>
+        <div class="schips">${this._kpiCatalog().map(([k, l]) => { const n = sel ? sel.indexOf(k) : -1; return `<button class="hc-chip ${n >= 0 ? "on" : ""}" data-wkpi="${id}|${k}">${n >= 0 ? `<b>${n + 1}</b>` : `<ha-icon icon="mdi:plus"></ha-icon>`}<span>${H.t(l)}</span></button>`; }).join("")}</div></div>`;
+    }
+    return "";
+  }
+
+  /** Edit bar above the start page: add widgets, header options, save. */
+  _homeBar() {
+    const H = this.H;
+    const E = this._homeEdit;
+    const types = this._homeTypes();
+    const used = new Set(E.widgets.map((w) => w.type));
+    const add = Object.entries(types).filter(([k, t]) => t.multi || !used.has(k));
+    return `<div class="card hbar">
+      <div class="row wrap gap"><div class="grow"><div class="h2"><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon>Startseite bearbeiten</div>
+        <div class="sub">Widgets am Griff <ha-icon icon="mdi:drag" class="inl"></ha-icon> ziehen, mit S / M / L die Breite ändern, minimieren oder entfernen. Gilt für alle Benutzer.</div></div>
+        <button class="btn" data-home-reset><ha-icon icon="mdi:restore"></ha-icon><span>Standard</span></button>
+        <button class="btn" data-home-cancel>Verwerfen</button><button class="btn primary" data-home-save><ha-icon icon="mdi:content-save"></ha-icon><span>Speichern</span></button></div>
+      <div class="row wrap gap section">
+        <label class="field grow">Überschrift<input type="text" maxlength="60" data-home-f="title" value="${H.esc(E.title)}" placeholder="Heating Captain"></label>
+        <label class="field grow">Untertitel<input type="text" maxlength="140" data-home-f="subtitle" value="${H.esc(E.subtitle)}" placeholder="${H.esc(H.t("Intelligente Heizungssteuerung für dein Zuhause"))}"></label>
+        <label class="field">Bild im Kopfbereich<select data-home-art>${[["house", "Haus"], ["flat", "Wohnung"], ["none", "Kein Bild"]].map(([v, l]) => `<option value="${v}" ${E.header_art === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      </div>
+      <div class="h3 section">Widget hinzufügen</div>
+      <div class="schips">${add.map(([k, t]) => `<button class="hc-chip" data-wadd="${k}"><ha-icon icon="${t.icon}"></ha-icon><span>${t.name}</span></button>`).join("") || `<span class="sub">Alle Widgets sind bereits auf der Seite.</span>`}</div>
+    </div>`;
+  }
+
+  _homeStart() {
+    const c = this._homeCfg();
+    this._homeEdit = { title: c.title || "", subtitle: c.subtitle || "", header_art: ["house", "flat", "none"].includes(c.header_art) ? c.header_art : c.header_art === false ? "none" : "house", widgets: structuredClone(this._homeWidgets()), open: null };
+    this._formDirty = true;
+    this._tab = "overview";
+    this._render();
+  }
+
+  _bindHome(root) {
+    const H = this.H;
+    root.querySelectorAll("[data-home-edit]").forEach((b) => (b.onclick = (ev) => { ev.preventDefault(); this._homeStart(); }));
+    root.querySelectorAll("[data-wopen]").forEach((b) => (b.onclick = () => { this._wOpen = this._wOpen || new Set(); const k = b.dataset.wopen; this._wOpen.has(k) ? this._wOpen.delete(k) : this._wOpen.add(k); this._render(); }));
+    root.querySelectorAll("[data-more]").forEach((b) => (b.onclick = () => this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: b.dataset.more }, bubbles: true, composed: true }))));
+    const E = this._homeEdit;
+    if (!E || this._tab !== "overview") return;
+    const D = H.DOMAIN;
+    const types = this._homeTypes();
+    const find = (id) => E.widgets.find((w) => w.id === id);
+    const redo = () => this._render();
+    const pair = (v) => { const k = v.indexOf("|"); return [v.slice(0, k), v.slice(k + 1)]; };
+    root.querySelectorAll("[data-home-f]").forEach((i) => (i.oninput = () => { E[i.dataset.homeF] = i.value; }));
+    root.querySelector("[data-home-art]")?.addEventListener("change", (ev) => { E.header_art = ev.target.value; redo(); });
+    root.querySelectorAll("[data-wadd]").forEach((b) => (b.onclick = () => {
+      const t = types[b.dataset.wadd];
+      let id = b.dataset.wadd;
+      if (t.multi) id = `${id}-${Date.now().toString(36)}`;
+      const w = { id, type: b.dataset.wadd, area: t.area || "main", size: t.size || 1, tall: !!t.tall };
+      E.widgets.push(w);
+      if (["note", "entities"].includes(w.type)) E.open = id;
+      redo();
+    }));
+    root.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = () => { E.widgets = E.widgets.filter((w) => w.id !== b.dataset.wdel); redo(); }));
+    root.querySelectorAll("[data-wmin]").forEach((b) => (b.onclick = () => { const w = find(b.dataset.wmin); w.min = !w.min; redo(); }));
+    root.querySelectorAll("[data-wtall]").forEach((b) => (b.onclick = () => { const w = find(b.dataset.wtall); w.tall = !w.tall; redo(); }));
+    root.querySelectorAll("[data-wsize]").forEach((b) => (b.onclick = () => { const [id, n] = pair(b.dataset.wsize); find(id).size = Number(n); redo(); }));
+    root.querySelectorAll("[data-wcfg]").forEach((b) => (b.onclick = () => { E.open = E.open === b.dataset.wcfg ? null : b.dataset.wcfg; redo(); }));
+    root.querySelectorAll("[data-wf]").forEach((i) => {
+      const [id, key] = pair(i.dataset.wf);
+      const set = () => { find(id)[key] = key === "hours" ? Number(i.value) : i.value; };
+      if (i.tagName === "SELECT") i.onchange = () => { set(); redo(); };
+      else { i.oninput = set; i.onchange = () => { set(); redo(); }; }
+    });
+    root.querySelectorAll("[data-wfadd]").forEach((sel) => (sel.onchange = () => { const w = find(sel.dataset.wfadd); w.entities = [...(w.entities || [])]; if (sel.value && !w.entities.includes(sel.value)) w.entities.push(sel.value); redo(); }));
+    root.querySelectorAll("[data-wfrm]").forEach((b) => (b.onclick = () => { const [id, e] = pair(b.dataset.wfrm); const w = find(id); w.entities = (w.entities || []).filter((x) => x !== e); redo(); }));
+    root.querySelectorAll("[data-wtc]").forEach((r) => (r.onchange = () => {
+      const [id, v] = pair(r.dataset.wtc); const w = find(id); w.custom = v === "1";
+      if (w.custom && !(w.entities || []).length) {
+        const s = this._snap.settings;
+        w.entities = [...this._snap.thermostats.filter((t) => t.enabled).slice(0, 3).map((t) => t.entity_id), s.outdoor_entity].filter(Boolean);
+      }
+      redo();
+    }));
+    root.querySelectorAll("[data-wkpi]").forEach((b) => (b.onclick = () => {
+      const [id, k] = pair(b.dataset.wkpi); const w = find(id);
+      const list = [...(w.items || [])];
+      w.items = list.includes(k) ? list.filter((x) => x !== k) : [...list, k];
+      redo();
+    }));
+    root.querySelector("[data-home-cancel]")?.addEventListener("click", () => { this._homeEdit = null; this._formDirty = false; redo(); });
+    root.querySelector("[data-home-reset]")?.addEventListener("click", () => { E.widgets = this._homeDefault(); E.title = ""; E.subtitle = ""; E.header_art = "house"; E.open = null; redo(); });
+    root.querySelector("[data-home-save]")?.addEventListener("click", async () => {
+      const home = { title: E.title, subtitle: E.subtitle, header_art: E.header_art, widgets: E.widgets };
+      if (await this._ws({ type: `${D}/save_settings`, settings: { home } }, H.t("Startseite gespeichert"))) { this._homeEdit = null; this._formDirty = false; redo(); }
+    });
+    // drag & drop between and within the two areas (mouse, pen or finger)
+    root.querySelectorAll(".whandle").forEach((h) => (h.onpointerdown = (ev) => {
+      ev.preventDefault();
+      const el = h.closest("[data-w]");
+      const ghost = el.cloneNode(true);
+      const r0 = el.getBoundingClientRect();
+      Object.assign(ghost.style, { position: "fixed", left: `${r0.left}px`, top: `${r0.top}px`, width: `${r0.width}px`, height: `${Math.min(r0.height, 160)}px`, overflow: "hidden", pointerEvents: "none", zIndex: 50, opacity: ".85" });
+      ghost.classList.add("wghost");
+      root.appendChild(ghost);
+      el.classList.add("wdragging");
+      const dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
+      this._drag = true;
+      const move = (e) => {
+        ghost.style.left = `${e.clientX - dx}px`; ghost.style.top = `${e.clientY - dy}px`;
+        const under = root.elementFromPoint(e.clientX, e.clientY);
+        const area = under?.closest?.("[data-warea]");
+        if (!area) return;
+        const tgt = under.closest("[data-w]");
+        if (tgt && tgt !== el && area.contains(tgt)) {
+          const b = tgt.getBoundingClientRect();
+          const before = area.dataset.warea === "side" ? e.clientY < b.top + b.height / 2 : (e.clientY < b.top + b.height / 2 && e.clientX < b.right) || e.clientX < b.left + b.width / 2;
+          area.insertBefore(el, before ? tgt : tgt.nextSibling);
+        } else if (!tgt) area.insertBefore(el, area.querySelector(".wdrop"));
+        // auto-scroll near the edges
+        const sc = root.querySelector(".content");
+        if (sc) { if (e.clientY < 80) sc.scrollTop -= 12; else if (e.clientY > window.innerHeight - 60) sc.scrollTop += 12; }
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+        ghost.remove(); el.classList.remove("wdragging"); this._drag = false;
+        const order = [];
+        root.querySelectorAll("[data-warea]").forEach((a) => a.querySelectorAll(":scope > [data-w]").forEach((n) => order.push([n.dataset.w, a.dataset.warea])));
+        E.widgets = order.map(([id, area]) => ({ ...find(id), area }));
+        redo();
+      };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+    }));
   }
 
   // ----------------------------------------------------- Dashboard (Anthrazit)
@@ -291,14 +591,16 @@ class HeatingCaptainPanel extends HTMLElement {
     const H = this.H;
     const s = this._snap.settings;
     const dash = tabInfo[0] === "overview";
+    const hc = s.home || {};
     const out = H.outdoor(this._hass, s.outdoor_entity);
     const loc = H.lang() === "en" ? "en-GB" : H.lang() === "fr" ? "fr-FR" : "de-DE";
     const now = new Date();
     const date = now.toLocaleDateString(loc, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
     const wx = out ? `<div class="wx"><ha-icon icon="${H.esc(out.icon)}" style="color:${this._wxColor(out.icon)}"></ha-icon><div><div class="wt" data-notr>${H.fmt(out.temp)} ${H.esc(out.unit)}</div><div class="ws" data-notr>${H.esc(this._hass?.config?.location_name || out.name)}</div></div></div><span class="vsep"></span>` : "";
     return `<header class="top ${dash ? "hero" : ""}">
-      <div class="ttl"><h1>${dash ? `<span data-notr>Heating Captain</span>` : tabInfo[2]}</h1><div class="tag">${tabInfo[3]}</div></div>
-      ${dash ? this._headerArt() : ""}
+      <div class="ttl"><h1>${dash ? `<span data-notr>${H.esc(this._homeEdit ? this._homeEdit.title || "Heating Captain" : hc.title || "Heating Captain")}</span>` : tabInfo[2]}</h1><div class="tag">${dash && (this._homeEdit ? this._homeEdit.subtitle : hc.subtitle) ? `<span data-notr>${H.esc(this._homeEdit ? this._homeEdit.subtitle : hc.subtitle)}</span>` : tabInfo[3]}</div>
+        ${dash && !this._homeEdit && this._role() === "admin" ? `<button class="btn ghost hedit" data-home-edit><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon><span>Bearbeiten</span></button>` : ""}</div>
+      ${dash ? this._headerArt(this._homeEdit ? this._homeEdit.header_art : hc.header_art) : ""}
       <div class="topr">${wx}<div class="wx"><ha-icon icon="mdi:calendar-month-outline"></ha-icon><div><div class="wt sm" data-notr>${H.esc(date)}</div><div class="ws" data-notr>${H.esc(this._clock(now))}</div></div></div></div>
     </header>`;
   }
@@ -311,13 +613,42 @@ class HeatingCaptainPanel extends HTMLElement {
   }
 
   /** Own header picture, else the built-in house illustration. */
-  _headerArt() {
+  _headerArt(kind = "house") {
+    if (kind === false || kind === "none") return "";
     const name = this._snap.images?.header;
     if (name) {
       const url = this.H.imageUrl(this._hass, name, () => this._render());
       return url ? `<div class="hdrimg"><img src="${this.H.esc(url)}" alt=""></div>` : `<div class="hdrimg"></div>`;
     }
-    return this._houseSvg();
+    return kind === "flat" ? this._flatSvg() : this._houseSvg();
+  }
+
+  /** Apartment building for people who live in a flat (1.2). */
+  _flatSvg() {
+    const win = (x, y, on) => `<rect x="${x}" y="${y}" width="26" height="22" rx="1.5" class="${on ? "win" : "win off"}"/>`;
+    const lit = [1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1];
+    let w = "", k = 0;
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 5; c++) w += win(232 + c * 40, 38 + r * 36, lit[k++]);
+    const balc = [0, 1, 2, 3].map((r) => `<path d="M224 ${64 + r * 36}h200" class="rail"/><rect x="224" y="${62 + r * 36}" width="200" height="3" class="roof"/>`).join("");
+    return `<svg class="house" viewBox="0 0 620 200" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+      <defs>
+        <linearGradient id="hcglow" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffd59a"/><stop offset="1" stop-color="#ff9a3c"/></linearGradient>
+        <radialGradient id="hchalo" cx=".5" cy=".7" r=".6"><stop offset="0" stop-color="#ff9a3c" stop-opacity=".25"/><stop offset="1" stop-color="#ff9a3c" stop-opacity="0"/></radialGradient>
+        <linearGradient id="hcfade" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".22" stop-color="#fff"/><stop offset=".85" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        <mask id="hcmask"><rect width="620" height="200" fill="url(#hcfade)"/></mask>
+      </defs>
+      <g mask="url(#hcmask)">
+        <circle cx="90" cy="30" r="1.2" class="star"/><circle cx="170" cy="16" r="1" class="star"/><circle cx="540" cy="26" r="1.3" class="star"/><circle cx="470" cy="12" r="1" class="star"/>
+        <ellipse cx="330" cy="160" rx="240" ry="44" fill="url(#hchalo)"/>
+        <rect x="120" y="70" width="90" height="120" class="wall up"/><rect x="440" y="84" width="96" height="106" class="wall up"/>
+        ${[0, 1, 2].map((r) => `${win(134, 84 + r * 34, r !== 1)}${win(170, 84 + r * 34, r === 2)}${win(454, 98 + r * 30, r === 0)}${win(494, 98 + r * 30, r !== 0)}`).join("")}
+        <rect x="214" y="22" width="220" height="168" class="wall"/><rect x="210" y="18" width="228" height="6" rx="1" class="roof"/>
+        ${w}${balc}
+        <rect x="306" y="168" width="36" height="22" class="wood"/>
+        <g class="tree"><ellipse cx="78" cy="150" rx="28" ry="42"/><ellipse cx="580" cy="148" rx="30" ry="46"/></g>
+        <rect x="0" y="188" width="620" height="12" class="ground"/>
+      </g>
+    </svg>`;
   }
 
   /** Scale a picture down in the browser before upload (keeps uploads small and fast). */
@@ -390,37 +721,44 @@ class HeatingCaptainPanel extends HTMLElement {
   }
 
   /** Values for the KPI tiles: the four most useful that this home provides. */
-  _dashKpis(all) {
+  _dashKpis(all, items) {
     const H = this.H;
     const snap = this._snap, s = snap.settings, hass = this._hass;
     const num = (id) => H.entityValue(hass, id);
     const cand = [];
     const out = H.outdoor(hass, s.outdoor_entity);
     const avgIn = H.avg(all.map((r) => r.current));
-    if (out) cand.push({ icon: "mdi:thermometer", color: "#fb923c", label: "Außentemperatur", v: H.fmt(out.temp), u: out.unit, sub: [H.t(out.label), out.humidity != null ? `${H.fmt(out.humidity, 0)} %` : null].filter(Boolean).join(" · "), hist: { id: s.outdoor_entity, attr: s.outdoor_entity.startsWith("weather.") ? "temperature" : null } });
+    if (out) cand.push({ icon: "mdi:thermometer", color: "#fb923c", key: "out", label: "Außentemperatur", v: H.fmt(out.temp), u: out.unit, sub: [H.t(out.label), out.humidity != null ? `${H.fmt(out.humidity, 0)} %` : null].filter(Boolean).join(" · "), hist: { id: s.outdoor_entity, attr: s.outdoor_entity.startsWith("weather.") ? "temperature" : null } });
     const sup = s.flow_supply_entity ? num(s.flow_supply_entity) : null;
     if (sup && sup.num != null) {
       const ret = s.flow_return_entity ? num(s.flow_return_entity) : null;
-      cand.push({ icon: "mdi:fire", color: "#f87171", label: "Vorlauftemperatur", v: H.fmt(sup.num), u: sup.unit || "°C", sub: ret && ret.num != null ? `${H.t("Rücklauf")} ${H.fmt(ret.num)} ${ret.unit || "°C"}` : "", hist: { id: s.flow_supply_entity } });
+      cand.push({ icon: "mdi:fire", color: "#f87171", key: "supply", label: "Vorlauftemperatur", v: H.fmt(sup.num), u: sup.unit || "°C", sub: ret && ret.num != null ? `${H.t("Rücklauf")} ${H.fmt(ret.num)} ${ret.unit || "°C"}` : "", hist: { id: s.flow_supply_entity } });
     }
     const en = this._energyNums();
     const pw = s.flow_power_entity ? num(s.flow_power_entity) : null;
-    if (pw && pw.num != null) cand.push({ icon: "mdi:power-plug-outline", color: "#4ade80", label: s.flow_source_name || "Wärmepumpe", notr: !!s.flow_source_name && s.flow_source_name !== "Wärmepumpe", v: H.fmt(pw.num, pw.num >= 100 ? 0 : 1), u: pw.unit || "", sub: en?.cop != null ? `COP ${H.fmt(en.cop, 1)}` : H.t("Leistung"), hist: { id: s.flow_power_entity } });
+    if (pw && pw.num != null) cand.push({ icon: "mdi:power-plug-outline", color: "#4ade80", key: "power", label: s.flow_source_name || "Wärmepumpe", notr: !!s.flow_source_name && s.flow_source_name !== "Wärmepumpe", v: H.fmt(pw.num, pw.num >= 100 ? 0 : 1), u: pw.unit || "", sub: en?.cop != null ? `COP ${H.fmt(en.cop, 1)}` : H.t("Leistung"), hist: { id: s.flow_power_entity } });
     if (en && en.today != null) {
       const d = en.yesterday ? Math.round(((en.today - en.yesterday) / en.yesterday) * 100) : null;
-      cand.push({ icon: "mdi:leaf", color: "#a3e635", label: "Energie heute", v: H.fmt(en.today, 1), u: "kWh", sub: d != null ? `<span class="${d <= 0 ? "good" : "bad"}">${d <= 0 ? "↓" : "↑"} ${Math.abs(d)} %</span> <span>ggü. gestern</span>` : `${H.fmt(en.month, 0)} kWh <span>im Monat</span>`, spark: en.days });
+      cand.push({ icon: "mdi:leaf", color: "#a3e635", key: "energy", label: "Energie heute", v: H.fmt(en.today, 1), u: "kWh", sub: d != null ? `<span class="${d <= 0 ? "good" : "bad"}">${d <= 0 ? "↓" : "↑"} ${Math.abs(d)} %</span> <span>ggü. gestern</span>` : `${H.fmt(en.month, 0)} kWh <span>im Monat</span>`, spark: en.days });
     }
-    if (avgIn != null) cand.push({ icon: "mdi:home-thermometer-outline", color: H.color(avgIn), label: "Ø Innentemperatur", v: H.fmt(avgIn), u: "°C", sub: `${all.length} ${all.length === 1 ? "Raum" : "Räume"}` });
+    if (avgIn != null) cand.push({ icon: "mdi:home-thermometer-outline", color: H.color(avgIn), key: "indoor", label: "Ø Innentemperatur", v: H.fmt(avgIn), u: "°C", sub: `${all.length} ${all.length === 1 ? "Raum" : "Räume"}` });
     const cool = snap.season === "cool";
     const act = all.filter((r) => (cool ? r.cooling : r.heating)).length;
-    cand.push({ icon: cool ? "mdi:snowflake" : "mdi:radiator", color: cool ? "#cbd5e1" : "#fb923c", label: cool ? "Räume kühlen" : "Räume heizen", v: String(act), u: `/ ${all.length}`, sub: snap.global_mode === "manual" ? H.t("Manuell") : H.t("Automatik"), ring: all.length ? (act / all.length) * 100 : 0 });
+    cand.push({ icon: cool ? "mdi:snowflake" : "mdi:radiator", color: cool ? "#cbd5e1" : "#fb923c", key: "heating", label: cool ? "Räume kühlen" : "Räume heizen", v: String(act), u: `/ ${all.length}`, sub: snap.global_mode === "manual" ? H.t("Manuell") : H.t("Automatik"), ring: all.length ? (act / all.length) * 100 : 0 });
     const pres = snap.presence || {};
-    if (pres.enabled) { const home = (pres.persons || []).filter((p) => p.near).length; cand.push({ icon: "mdi:home-account", color: "#c4b5fd", label: "Anwesenheit", v: String(home), u: `/ ${(pres.persons || []).length}`, sub: pres.away ? H.t("Niemand zu Hause") : H.t("zu Hause"), ring: (pres.persons || []).length ? (home / pres.persons.length) * 100 : 0 }); }
-    const win = all.filter((r) => r.windowOpen).length;
-    cand.push({ icon: win ? "mdi:window-open-variant" : "mdi:window-closed-variant", color: "#67e8f9", label: "Fenster offen", v: String(win), u: `/ ${all.length}`, sub: win ? H.t("Räume") : H.t("Alle geschlossen"), ring: all.length ? (win / all.length) * 100 : 0 });
+    if (pres.enabled) { const home = (pres.persons || []).filter((p) => p.near).length; cand.push({ icon: "mdi:home-account", color: "#c4b5fd", key: "presence", label: "Anwesenheit", v: String(home), u: `/ ${(pres.persons || []).length}`, sub: pres.away ? H.t("Niemand zu Hause") : H.t("zu Hause"), ring: (pres.persons || []).length ? (home / pres.persons.length) * 100 : 0 }); }
+    const cts = this._contacts();
+    const openC = cts.filter((c) => c.open);
+    if (cts.length) {
+      const names = openC.slice(0, 2).map((c) => H.esc(c.name)).join(", ") + (openC.length > 2 ? ` +${openC.length - 2}` : "");
+      cand.push({ icon: openC.length ? "mdi:window-open-variant" : "mdi:window-closed-variant", color: openC.length ? "#38bdf8" : "#67e8f9", key: "windows", label: "Fenster & Türen", v: String(openC.length), u: `/ ${cts.length}`, sub: openC.length ? `<span>offen:</span> <span data-notr>${names}</span>` : H.t("Alle geschlossen"), ring: (openC.length / cts.length) * 100 });
+    } else {
+      const win = all.filter((r) => r.windowOpen).length;
+      cand.push({ icon: win ? "mdi:window-open-variant" : "mdi:window-closed-variant", color: "#67e8f9", key: "windows", label: "Fenster offen", v: String(win), u: `/ ${all.length}`, sub: win ? H.t("Räume") : H.t("Alle geschlossen"), ring: all.length ? (win / all.length) * 100 : 0 });
+    }
     const prof = snap.profiles.find((p) => p.id === snap.active_profile);
-    if (prof) cand.push({ icon: prof.icon || "mdi:account-cog-outline", color: "#a78bfa", label: "Aktives Profil", v: H.esc(H.t(prof.name)), u: "", sub: `${snap.profiles.length} ${H.t("Profile")}`, small: true });
-    const tiles = cand.slice(0, 4);
+    if (prof) cand.push({ icon: prof.icon || "mdi:account-cog-outline", color: "#a78bfa", key: "profile", label: "Aktives Profil", v: H.esc(H.t(prof.name)), u: "", sub: `${snap.profiles.length} ${H.t("Profile")}`, small: true });
+    const tiles = items && items.length ? items.map((k) => cand.find((c) => c.key === k)).filter(Boolean) : cand.slice(0, 4);
     const hist = tiles.filter((t) => t.hist).map((t) => t.hist.id);
     const data = hist.length ? this._loadHistory([...new Set(hist)], 24) : null;
     return tiles.map((t) => {
@@ -484,13 +822,21 @@ class HeatingCaptainPanel extends HTMLElement {
   }
 
   /** Room temperatures over 6 h / 24 h / 7 days. */
-  _trendChart(all, hours) {
-    const series = all.filter((r) => r.thermostats[0]).slice(0, 8).map((r, i) => ({ id: r.thermostats[0].entity_id, attr: "current_temperature", label: r.name, color: this.H.PALETTE[i % this.H.PALETTE.length] }));
-    if (!series.length) return `<div class="msg">Keine Räume mit Thermostat.</div>`;
+  _trendChart(all, hours, wg = {}) {
+    let series, unit;
+    if (wg.custom && (wg.entities || []).length) {
+      series = wg.entities.filter((id) => this._hass.states[id]).map((id, i) => this._statSeries(id, i));
+      const units = [...new Set(series.map((x) => x.unit))];
+      unit = units.length === 1 ? units[0] : "";
+    } else series = all.filter((r) => r.thermostats[0]).slice(0, 8).map((r, i) => ({ id: r.thermostats[0].entity_id, attr: "current_temperature", label: r.name, color: this.H.PALETTE[i % this.H.PALETTE.length] }));
+    if (!series.length) return `<div class="msg">Keine Werte ausgewählt.</div>`;
     const w = this.clientWidth || 1400;
-    const main = Math.min(1800, w - (w > 1100 ? 248 : 0)) - 48 - (w > 1500 ? 316 : 0);
-    const width = Math.max(300, Math.round(main - 40 - (w > 700 ? 150 : 0)));
-    return this._histChart(series, { hours, height: 210, width, smooth: true, side: w > 700 });
+    const side = this._homeWidgets().some((x) => x.area === "side");
+    const main = Math.min(1800, w - (w > 1100 ? 248 : 0)) - 48 - (w > 1500 && side ? 316 : 0);
+    const frac = w > 1250 ? (wg.size || 3) / 3 : w > 760 && (wg.size || 3) === 1 ? 0.5 : 1;
+    const legend = main * frac > 640;
+    const width = Math.max(280, Math.round(main * frac - 40 - (legend ? 150 : 0)));
+    return this._histChart(series, { hours, height: 210, width, smooth: true, side: legend, unit });
   }
 
   _quick() {
@@ -2405,6 +2751,26 @@ class HeatingCaptainPanel extends HTMLElement {
     return this._dash;
   }
 
+  /** Look of the start page and the card: design, colours and pictures (moved here from General in 1.2). */
+  _designCards() {
+    const theme = this._snap.settings.theme || "anthracite";
+    return `
+      ${this._imagesCard()}
+      <div class="card">
+        <div class="h1">Design</div>
+        <div class="sub">Gilt für die Heating-Captain-Seite und die Dashboard-Karte.</div>
+        <div class="row wrap gap section">
+          <label class="field">Darstellung
+            <select data-theme>
+              <option value="anthracite" ${theme === "anthracite" ? "selected" : ""}>Anthrazit (dunkel)</option>
+              <option value="ha" ${theme === "ha" ? "selected" : ""}>Wie Home Assistant (Theme übernehmen)</option>
+            </select></label>
+        </div>
+        ${this._colorsBlock()}
+      </div>
+`;
+  }
+
   _dashboard() {
     const H = this.H;
     const snap = this._snap;
@@ -2428,9 +2794,16 @@ class HeatingCaptainPanel extends HTMLElement {
     const zoneRooms = [...snap.zones.map((z) => ({ name: z.name, rooms: rooms.filter((r) => z.areas.includes(r.key)) })), { name: H.t("Weitere Räume"), rooms: rooms.filter((r) => !snap.zones.some((z) => z.areas.includes(r.key))) }].filter((g) => g.rooms.length);
     const previewSnap = { ...snap, settings: { ...snap.settings, dashboard: { ...dd, items: shown } } };
     return `
+      <div class="card homec">
+        <div class="row wrap gap"><div class="grow"><div class="h1">Startseite gestalten</div>
+          <div class="sub">Stelle die Heating-Captain-Startseite wie in einem Editor zusammen: Überschrift und Untertitel frei eintragen, Bild im Kopfbereich wählen (Haus, Wohnung, eigenes Foto oder keins), Widgets per Drag and Drop anordnen, vergrößern, verkleinern, minimieren oder entfernen. Beim Temperaturverlauf und den Kennzahlen wählst du selbst, welche Werte erscheinen. Notizen und Listen mit beliebigen Werten aus Home Assistant kannst du ergänzen.</div></div>
+          <button class="btn primary" data-home-edit><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon><span>Editor öffnen</span></button></div>
+        <div class="sub small section">${this.H.t("{n} Widgets auf der Startseite", { n: this._homeWidgets().length })}</div>
+      </div>
+      ${this._designCards()}
       <div class="dash-grid">
         <div class="card">
-          <div class="row gap"><div class="grow"><div class="h1">Dashboard gestalten</div>
+          <div class="row gap"><div class="grow"><div class="h1">Dashboard-Karte gestalten</div>
             <div class="sub">Lege fest, was die Heating-Captain-Karte zeigt. Mit der Maus (oder dem Finger) am Griff <ha-icon icon="mdi:drag" class="inl"></ha-icon> verschieben.</div></div></div>
           <div class="h3 section">Angezeigt</div>
           <div class="dl-list" data-dl-list>${shown.map((id, i) => row(byId[id], i)).join("") || `<div class="sub">Nichts ausgewählt.</div>`}</div>
@@ -2787,19 +3160,6 @@ class HeatingCaptainPanel extends HTMLElement {
     const lang = s.language || "auto";
     const theme = s.theme || "anthracite";
     return `
-      ${this._imagesCard()}
-      <div class="card">
-        <div class="h1">Design</div>
-        <div class="sub">Gilt für die Heating-Captain-Seite und die Dashboard-Karte.</div>
-        <div class="row wrap gap section">
-          <label class="field">Darstellung
-            <select data-theme>
-              <option value="anthracite" ${theme === "anthracite" ? "selected" : ""}>Anthrazit (dunkel)</option>
-              <option value="ha" ${theme === "ha" ? "selected" : ""}>Wie Home Assistant (Theme übernehmen)</option>
-            </select></label>
-        </div>
-        ${this._colorsBlock()}
-      </div>
       <div class="card">
         <div class="h1">Sprache</div>
         <div class="sub">Gilt für die Heating-Captain-Seite und die Dashboard-Karte. „Automatisch“ übernimmt die Sprache, die in Home Assistant eingestellt ist.</div>
@@ -2881,7 +3241,8 @@ class HeatingCaptainPanel extends HTMLElement {
     });
 
     root.querySelectorAll("[data-refresh]").forEach((b) => (b.onclick = async () => { b.classList.add("spin"); this._hist = {}; this._stats = {}; await this._load(); }));
-    root.querySelectorAll("[data-trend]").forEach((b) => (b.onclick = () => { this._trendH = Number(b.dataset.trend); this._render(); }));
+    root.querySelectorAll("[data-trend]").forEach((b) => (b.onclick = () => { const [id, h] = b.dataset.trend.split("|"); this._trendHw = { ...(this._trendHw || {}), [id]: Number(h) }; this._render(); }));
+    this._bindHome(root);
     root.querySelectorAll("[data-eco]").forEach((b) => (b.onclick = () => this._ws({ type: `${D}/set_override`, preset: b.dataset.eco === "on" ? "eco" : "off" }, this.H.t(b.dataset.eco === "on" ? "Eco-Modus für alle Räume aktiv" : "Vorgabe aufgehoben"))));
     root.querySelectorAll("[data-img-up]").forEach((inp) => (inp.onchange = async () => {
       const file = inp.files?.[0];
@@ -3708,7 +4069,7 @@ const PANEL_CSS = `
   .msgrow.ev .ts { color: var(--secondary-text-color); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .msgrow.ev.ack { opacity: .7; }
   .btn.small { padding: 4px 10px; font-size: 12px; min-height: 0; }
-  .content.ro input, .content.ro select, .content.ro textarea, .content.ro button:not([data-tab]):not([data-stab]):not([data-gotab]):not([data-goroom]):not([data-eperiod]):not([data-circ-open]):not([data-room-select]):not([data-floor-filter]):not([data-ev-filter]):not([data-ed-day]):not([data-trend]):not([data-refresh]) { pointer-events: none; opacity: .5; }
+  .content.ro input, .content.ro select, .content.ro textarea, .content.ro button:not([data-tab]):not([data-stab]):not([data-gotab]):not([data-goroom]):not([data-eperiod]):not([data-circ-open]):not([data-room-select]):not([data-floor-filter]):not([data-ev-filter]):not([data-ed-day]):not([data-trend]):not([data-refresh]):not([data-wopen]):not([data-more]) { pointer-events: none; opacity: .5; }
   .rohint { margin-bottom: 12px; }
   @media (max-width: 600px) { .ruleedit .rpart > b { padding-top: 0; min-width: 0; width: 100%; } .msgrow.ev { flex-wrap: wrap; } }
   .ehead-t { flex: 1 1 320px; min-width: 0; }
@@ -3744,6 +4105,65 @@ const PANEL_CSS = `
   :host([data-hc-accent]) .btn.primary, :host([data-hc-accent]) .steps span, :host([data-hc-accent]) .hc-chip.on { background: var(--hcu-accent); border-color: var(--hcu-accent); color: var(--hcu-on-accent); }
   :host([data-hc-accent]) .hc-toggle input:checked + span { background: var(--hcu-accent); }
   :host([data-hc-accent]) .hc-toggle input:checked + span::after { background: var(--hcu-on-accent); }
+  /* ---- 1.2 start page editor */
+  .dmain.wgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 16px; align-items: stretch; }
+  .w { min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .w > .card, .w > .wbody > .card, .w .wstack > * { margin: 0; }
+  .w > .card, .wbody > .card { flex: 1 1 auto; }
+  .wbody { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; }
+  .wgrid > .w.s1 { grid-column: span 1; } .wgrid > .w.s2 { grid-column: span 2; } .wgrid > .w.s3 { grid-column: 1 / -1; }
+  .wgrid > .w.tall { grid-row: span 2; }
+  .wgrid > .w.ismin { align-self: start; }
+  .wstack { display: flex; flex-direction: column; gap: 12px; }
+  .w .circc { display: flex; flex-direction: column; }
+  .dside > .w { display: block; }
+  .wmin { display: flex; align-items: center; gap: 10px; width: 100%; font: inherit; color: var(--primary-text-color); cursor: pointer; text-align: left; }
+  .wmin .ct { font-size: 16px; font-weight: 600; }
+  .notec .ntext { font-size: 15px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+  .entc .erow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 4px; border: 0; border-top: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); font: inherit; cursor: pointer; text-align: left; }
+  .entc .erow:first-of-type { border-top: 0; }
+  .entc .erow ha-icon { color: var(--secondary-text-color); --mdc-icon-size: 20px; }
+  .entc .erow b { font-weight: 600; white-space: nowrap; }
+  .entc .erow.off { opacity: .55; cursor: default; }
+  .ttl .hedit { margin-top: 10px; position: relative; z-index: 2; }
+  .btn.ghost { background: transparent; }
+  .hbar { margin-bottom: 16px; border: 1px dashed color-mix(in srgb, var(--primary-color) 55%, transparent); }
+  .hbar .field.grow input { width: 100%; box-sizing: border-box; }
+  .dash.editing .w { outline: 1px dashed color-mix(in srgb, var(--primary-text-color) 28%, transparent); outline-offset: 4px; border-radius: 18px; }
+  .dash.editing .wbody { pointer-events: none; opacity: .9; }
+  .dash.editing .dside, .dash.editing .dmain { min-height: 80px; }
+  .wtools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; margin-bottom: 6px; border-radius: 12px; background: var(--hc-soft, rgba(127,127,127,.08)); font-size: 13px; flex-wrap: nowrap; min-width: 0; }
+  .wtools > * { flex: none; }
+  .wtools .wname { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+  .wtools .wname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wtools .grow { flex: 1 1 0; min-width: 0; }
+  .wtools .icon { width: 30px; height: 30px; }
+  .wtools .whandle { cursor: grab; touch-action: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; }
+  .wtools .whandle:hover { background: var(--hc-soft); }
+  .wtools .wname { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .wtools .wname ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color); }
+  .wtools button.on { color: var(--primary-color); background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
+  .wsz { display: inline-flex; border: 1px solid var(--divider-color); border-radius: 8px; overflow: hidden; }
+  .wsz button { border: 0; background: none; color: var(--secondary-text-color); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 8px; cursor: pointer; }
+  .wsz button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .wcfg { padding: 10px 12px; margin-bottom: 8px; border-radius: 12px; border: 1px solid var(--divider-color); display: flex; flex-direction: column; gap: 8px; }
+  .wcfg .field input, .wcfg .field textarea { width: 100%; box-sizing: border-box; }
+  .wcfg textarea { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--divider-color); background: transparent; color: var(--primary-text-color); resize: vertical; }
+  .wcfg .hc-chip b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 11px; background: color-mix(in srgb, currentColor 18%, transparent); }
+  .wempty { display: flex; align-items: center; gap: 10px; color: var(--secondary-text-color); min-height: 60px; }
+  .wdrop { display: none; }
+  .dash.editing .wdrop { display: grid; place-items: center; grid-column: 1 / -1; min-height: 56px; border: 1px dashed var(--divider-color); border-radius: 16px; color: var(--secondary-text-color); font-size: 13px; }
+  .w.wdragging { opacity: .35; }
+  .wghost { box-shadow: 0 16px 40px rgba(0,0,0,.35); border-radius: 18px; background: var(--card-background-color); }
+  @media (max-width: 1250px) { .dmain.wgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wgrid > .w.s2 { grid-column: 1 / -1; } }
+  @media (max-width: 760px) { .dmain.wgrid { grid-template-columns: minmax(0, 1fr); } .wgrid > .w.s1, .wgrid > .w.s2 { grid-column: 1 / -1; } .wgrid > .w.tall { grid-row: auto; } }
+  @media (max-width: 1500px) { .dside > .w { display: block; } }
+  .ctc .erow small { display: block; font-size: 12px; color: var(--secondary-text-color); font-weight: 400; }
+  .ctc .erow.open ha-icon { color: #38bdf8; }
+  .ctc .erow.open b { color: #38bdf8; }
+  .ctc .erow b small { color: var(--secondary-text-color); font-weight: 400; }
+  .ctc .badge.warn { background: color-mix(in srgb, #38bdf8 18%, transparent); color: #38bdf8; }
+  .ctc details.ctclosed summary { cursor: pointer; font-size: 13px; color: var(--secondary-text-color); padding: 8px 4px 4px; }
 `;
 
 if (!customElements.get("heating-captain-panel")) customElements.define("heating-captain-panel", HeatingCaptainPanel);
