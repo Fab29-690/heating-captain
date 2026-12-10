@@ -9,9 +9,11 @@ alles in einem Seitenleisten-Panel, ohne YAML.**
 
 ### ▶️ Erklärvideo (2 Min.)
 
-https://github.com/user-attachments/assets/f194e18e-92c0-436e-81bd-2c7b00ebca3a
+<a href="https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-de.mp4"><img src="brand/icon@2x.png" width="96" alt="Erklärvideo abspielen" align="left"></a>
 
-🇬🇧 [Englische Version des Videos](https://github.com/user-attachments/assets/e8fad7b1-152b-48b4-a12e-e2aabf6a2b79)
+**[▶️ Erklärvideo ansehen (Deutsch)](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-de.mp4)**<br>
+🇬🇧 [Englische Version des Videos](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-en.mp4)
+<br clear="left">
 
 ## Funktionen
 

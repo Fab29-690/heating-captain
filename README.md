@@ -10,9 +10,11 @@ all in one sidebar panel, no YAML.**
 
 ### ▶️ Explainer video (2 min)
 
-https://github.com/user-attachments/assets/e8fad7b1-152b-48b4-a12e-e2aabf6a2b79
+<a href="https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-en.mp4"><img src="brand/icon@2x.png" width="96" alt="Play the explainer video" align="left"></a>
 
-🇩🇪 [German version of the video](https://github.com/user-attachments/assets/f194e18e-92c0-436e-81bd-2c7b00ebca3a)
+**[▶️ Watch the explainer video (English)](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-en.mp4)**<br>
+🇩🇪 [German version of the video](https://github.com/Fab29-690/heating-captain/blob/main/docs/video/heating-captain-de.mp4)
+<br clear="left">
 
 ## Features
 
