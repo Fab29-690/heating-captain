@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "heating_captain"
 NAME = "Heating Captain"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 PANEL_URL = "heating-captain"
 PANEL_ELEMENT = "heating-captain-panel"

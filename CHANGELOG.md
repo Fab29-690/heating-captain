@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1
+
+This patch addresses the four items from the HACS review.
+
+- Start new installations in manual mode and require explicit opt-in for every newly discovered thermostat.
+- Escape entity names, units and thermostat input attributes in the panel.
+- Restrict notification actions to `notify.*`, including previously stored settings.
+- Limit the Home Assistant user list and area and floor changes to Home Assistant administrators.
+
 ## 1.2.0
 
 Start page editor, windows & doors live.
