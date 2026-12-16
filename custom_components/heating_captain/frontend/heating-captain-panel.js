@@ -728,11 +728,11 @@ class HeatingCaptainPanel extends HTMLElement {
     const cand = [];
     const out = H.outdoor(hass, s.outdoor_entity);
     const avgIn = H.avg(all.map((r) => r.current));
-    if (out) cand.push({ icon: "mdi:thermometer", color: "#fb923c", key: "out", label: "Außentemperatur", v: H.fmt(out.temp), u: out.unit, sub: [H.t(out.label), out.humidity != null ? `${H.fmt(out.humidity, 0)} %` : null].filter(Boolean).join(" · "), hist: { id: s.outdoor_entity, attr: s.outdoor_entity.startsWith("weather.") ? "temperature" : null } });
+    if (out) cand.push({ icon: "mdi:thermometer", color: "#fb923c", key: "out", label: "Außentemperatur", v: H.fmt(out.temp), u: out.unit, sub: [H.esc(H.t(out.label)), out.humidity != null ? `${H.fmt(out.humidity, 0)} %` : null].filter(Boolean).join(" · "), hist: { id: s.outdoor_entity, attr: s.outdoor_entity.startsWith("weather.") ? "temperature" : null } });
     const sup = s.flow_supply_entity ? num(s.flow_supply_entity) : null;
     if (sup && sup.num != null) {
       const ret = s.flow_return_entity ? num(s.flow_return_entity) : null;
-      cand.push({ icon: "mdi:fire", color: "#f87171", key: "supply", label: "Vorlauftemperatur", v: H.fmt(sup.num), u: sup.unit || "°C", sub: ret && ret.num != null ? `${H.t("Rücklauf")} ${H.fmt(ret.num)} ${ret.unit || "°C"}` : "", hist: { id: s.flow_supply_entity } });
+      cand.push({ icon: "mdi:fire", color: "#f87171", key: "supply", label: "Vorlauftemperatur", v: H.fmt(sup.num), u: sup.unit || "°C", sub: ret && ret.num != null ? `${H.t("Rücklauf")} ${H.fmt(ret.num)} ${H.esc(ret.unit || "°C")}` : "", hist: { id: s.flow_supply_entity } });
     }
     const en = this._energyNums();
     const pw = s.flow_power_entity ? num(s.flow_power_entity) : null;
@@ -1196,7 +1196,7 @@ class HeatingCaptainPanel extends HTMLElement {
     const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (Hh - T - B);
     const step = (hi - lo) > 16 ? 5 : (hi - lo) > 8 ? 2 : 1;
     let grid = "";
-    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}${opts.unit ?? "°"}</text>`;
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="g"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}${H.esc(opts.unit ?? "°")}</text>`;
     const loc = H.lang() === "en" ? "en-GB" : H.lang() === "fr" ? "fr-FR" : "de-DE";
     const hstep = hours <= 6 ? 1 : hours <= 24 ? (W < 700 ? 6 : 4) : 24;
     const first = hours > 24 ? Math.ceil((t0 - new Date(t0).setHours(0, 0, 0, 0)) / 3600000) : 0;
@@ -1371,7 +1371,7 @@ class HeatingCaptainPanel extends HTMLElement {
       const cur = kind === "wh" ? a.temperature : Number(st.state);
       const lo = Math.max(c.range?.[0] ?? -Infinity, Number(a.min ?? a.min_temp ?? -Infinity));
       const hi = Math.min(c.range?.[1] ?? Infinity, Number(a.max ?? a.max_temp ?? Infinity));
-      input = `<input type="number" step="${a.step ?? a.target_temp_step ?? 0.5}" ${Number.isFinite(lo) ? `min="${lo}"` : ""} ${Number.isFinite(hi) ? `max="${hi}"` : ""} value="${cur ?? ""}" data-plant-input>${Number.isFinite(lo) && Number.isFinite(hi) ? `<span class="sub" data-notr>${H.fmt(lo, 1)} … ${H.fmt(hi, 1)}</span>` : ""}`;
+      input = `<input type="number" step="${H.esc(a.step ?? a.target_temp_step ?? 0.5)}" ${Number.isFinite(lo) ? `min="${lo}"` : ""} ${Number.isFinite(hi) ? `max="${hi}"` : ""} value="${H.esc(cur ?? "")}" data-plant-input>${Number.isFinite(lo) && Number.isFinite(hi) ? `<span class="sub" data-notr>${H.fmt(lo, 1)} … ${H.fmt(hi, 1)}</span>` : ""}`;
     } else if (kind === "sw") input = `<span class="sub">${H.isOn(this._hass, c.entity) ? "Wird ausgeschaltet." : "Wird eingeschaltet."}</span>`;
     return `<div class="plantedit">
       ${c.critical ? `<div class="warnbox"><ha-icon icon="mdi:alert-outline"></ha-icon><span>Kritischer Parameter: Die Änderung wirkt direkt auf die Heizungsanlage. Werte außerhalb des zulässigen Bereichs werden abgelehnt.</span></div>` : ""}
@@ -2427,6 +2427,7 @@ class HeatingCaptainPanel extends HTMLElement {
     const u = this._hass?.user;
     if (!u) return "admin";
     if (u.is_owner) return "admin";
+    if (this._snap?.role) return this._snap.role;
     const e = (this._snap?.users || []).find((x) => x.id === u.id);
     return e?.role || (u.is_admin ? "admin" : "user");
   }

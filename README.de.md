@@ -57,7 +57,7 @@ jede Installation wird im Panel individuell eingerichtet. Alle Einstellungen lie
 ## Erste Schritte
 
 1. **Heating Captain** in der Seitenleiste öffnen.
-2. *Räume & Thermostate*: Thermostate den Räumen und Räume den Zonen zuordnen.
+2. *Räume & Thermostate*: Thermostate den Räumen und Räume den Zonen zuordnen. Heating Captain startet im manuellen Modus. Aktiviere *Von Heating Captain steuern* für jedes gewünschte Thermostat. Auch später erkannte Thermostate sind zunächst deaktiviert.
 3. *Zeitprogramme*: den Wochenplan jedes Profils anpassen.
 4. *Einstellungen*: Außensensor, Fenster, Anwesenheit, Heizen/Kühlen und Sprache.
 5. *Automatik* einschalten – Heating Captain sendet jetzt die geplanten Temperaturen an deine Thermostate.

@@ -20,7 +20,7 @@ async def async_setup_entry(hass: HomeAssistant, entry, async_add_entities: AddC
     registry = er.async_get(hass)
     entities = []
     for entity_id, cfg in hub.data["thermostats"].items():
-        if not cfg.get("enabled", True):
+        if not cfg.get("enabled", False):
             continue
         state = hass.states.get(entity_id)
         reg = registry.async_get(entity_id)

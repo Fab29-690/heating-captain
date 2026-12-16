@@ -74,6 +74,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+_NOTIFY_SERVICE = re.compile(r"notify\.[a-z0-9_]+")
 
 
 OPEN_STATES = ("on", "open", "opening", "true")
@@ -122,7 +123,7 @@ class HeatingHub:
     async def async_setup(self) -> None:
         stored = await self._store.async_load() or {}
         self.data = {
-            "global_mode": stored.get("global_mode", MODE_AUTO),
+            "global_mode": stored.get("global_mode", MODE_MANUAL),
             "active_profile": stored.get("active_profile", DEFAULT_PROFILES[0]["id"]),
             "profiles": stored.get("profiles") or [{**p, "name": self._local_name(p["id"], p["name"])} for p in DEFAULT_PROFILES],
             "settings": {**DEFAULT_SETTINGS, **stored.get("settings", {})},
@@ -135,6 +136,10 @@ class HeatingHub:
             "override": stored.get("override"),
             "images": {"header": "", "rooms": {}, **(stored.get("images") or {})},
         }
+        # Discard unsafe values saved before notification services were restricted.
+        service = self.settings.get("notify_service")
+        if not isinstance(service, str) or not _NOTIFY_SERVICE.fullmatch(service):
+            self.settings["notify_service"] = ""
         self.data["settings"]["presets"] = {**PRESETS, **(self.data["settings"].get("presets") or {})}
         if self.data["zones"] is None:
             self.data["zones"] = self._default_zones()
@@ -276,7 +281,7 @@ class HeatingHub:
         return {
             area
             for eid, cfg in self.data["thermostats"].items()
-            if cfg.get("enabled", True) and (area := self.area_of(eid))
+            if cfg.get("enabled", False) and (area := self.area_of(eid))
         }
 
     # ------------------------------------------------------------------ zones
@@ -520,7 +525,7 @@ class HeatingHub:
         return {
             "entity_id": entity_id,
             "area_id": area,
-            "enabled": cfg.get("enabled", True),
+            "enabled": cfg.get("enabled", False),
             "mode": self.effective_mode(entity_id),
             "profile": profile,
             "target": logic.target_at(week, now),
@@ -546,7 +551,7 @@ class HeatingHub:
             if entity_id in self.data["thermostats"]:
                 continue
             self.data["thermostats"][entity_id] = {
-                "enabled": True,
+                "enabled": False,
                 "area_id": None,
                 "schedules": {
                     pid: copy.deepcopy(DEFAULT_SCHEDULES.get(pid, FALLBACK_SCHEDULE))
@@ -564,7 +569,7 @@ class HeatingHub:
         for entity_id, cfg in list(self.data["thermostats"].items()):
             if only is not None and entity_id not in only:
                 continue
-            if not cfg.get("enabled", True) or self.effective_mode(entity_id) != MODE_AUTO:
+            if not cfg.get("enabled", False) or self.effective_mode(entity_id) != MODE_AUTO:
                 continue
             state = self.hass.states.get(entity_id)
             if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -641,6 +646,8 @@ class HeatingHub:
         """Room/global went to Manuell: optionally return control to the thermostat's own schedule."""
         for entity_id in entity_ids:
             self._applied.pop(entity_id, None)
+            if not self.data["thermostats"].get(entity_id, {}).get("enabled", False):
+                continue
             if not self.settings.get("restore_auto_on_manual"):
                 continue
             state = self.hass.states.get(entity_id)
@@ -1073,7 +1080,7 @@ class HeatingHub:
                 raise ValueError(key)
         if merged["energy_price_entity"] and "." not in merged["energy_price_entity"]:
             raise ValueError(merged["energy_price_entity"])
-        if merged["notify_service"] and "." not in merged["notify_service"]:
+        if merged["notify_service"] and not _NOTIFY_SERVICE.fullmatch(merged["notify_service"]):
             raise ValueError(merged["notify_service"])
         if any(level not in rules_mod.LEVELS for level in merged["notify_levels"]):
             raise ValueError("notify_levels")
@@ -1303,7 +1310,7 @@ class HeatingHub:
         s = self.settings
         if level in (s.get("notify_levels") or []):
             service = str(s.get("notify_service") or "")
-            if "." in service:
+            if _NOTIFY_SERVICE.fullmatch(service):
                 domain, name = service.split(".", 1)
                 if self.hass.services.has_service(domain, name):
                     self.hass.async_create_task(
@@ -1333,7 +1340,7 @@ class HeatingHub:
         """Log thermostats that became unreachable or came back."""
         now_off = set()
         for eid, cfg in self.data["thermostats"].items():
-            if not cfg.get("enabled", True):
+            if not cfg.get("enabled", False):
                 continue
             st = self.hass.states.get(eid)
             if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -1467,7 +1474,7 @@ class HeatingHub:
         await self.async_refresh_users()
         await self._async_changed()
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, user) -> dict[str, Any]:
         """Everything the panel and the card need."""
         now = dt_util.now()
         areas = sorted(
@@ -1540,6 +1547,10 @@ class HeatingHub:
             "rules": self.data.get("rules", []),
             "events": self.data.get("events", [])[-100:],
             "images": self.data["images"],
-            "users": [{**u, "role": "admin" if u["is_owner"] else self.data.get("users", {}).get(u["id"]) or u["default_role"]} for u in self._users],
+            "role": self.role_of(user),
+            "users": [
+                {**u, "role": "admin" if u["is_owner"] else self.data.get("users", {}).get(u["id"]) or u["default_role"]}
+                for u in self._users
+            ] if user and user.is_admin else [],
             "now": now.isoformat(),
         }

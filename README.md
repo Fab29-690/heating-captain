@@ -58,7 +58,7 @@ installation is set up individually in the panel. All settings are stored in Hom
 ## Getting started
 
 1. Open **Heating Captain** in the sidebar.
-2. *Rooms & thermostats*: assign your thermostats to rooms and rooms to zones.
+2. *Rooms & thermostats*: assign your thermostats to rooms and rooms to zones. Heating Captain starts in manual mode. Enable *Control with Heating Captain* for each thermostat you want to manage. Newly discovered thermostats also start disabled.
 3. *Schedules*: adjust the weekly schedule of each profile.
 4. *Settings*: outdoor sensor, windows, presence, heating/cooling and language.
 5. Switch *Automatic* on – Heating Captain now sends the scheduled temperatures to your thermostats.

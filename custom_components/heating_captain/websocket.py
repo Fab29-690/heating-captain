@@ -76,15 +76,15 @@ def _run(func):
         if role == "readonly" or (need == "admin" and role != "admin"):
             connection.send_error(msg["id"], "unauthorized", "Heating Captain: keine Berechtigung")
             return
-        if command == "save_users" and not (connection.user and connection.user.is_admin):
-            connection.send_error(msg["id"], "unauthorized", "Only Home Assistant administrators can assign roles")
+        if command in {"save_users", "set_area_floor", "save_floor"} and not (connection.user and connection.user.is_admin):
+            connection.send_error(msg["id"], "unauthorized", "Home Assistant administrator required")
             return
         try:
             await func(hub, msg)
         except (ValueError, ScheduleError, vol.Invalid) as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return
-        connection.send_result(msg["id"], hub.snapshot())
+        connection.send_result(msg["id"], hub.snapshot(connection.user))
 
     return wrapper
 
@@ -96,7 +96,7 @@ async def ws_get(hass, connection, msg):
     if hub is None:
         connection.send_error(msg["id"], "not_loaded", "Heating Captain is not set up")
         return
-    connection.send_result(msg["id"], hub.snapshot())
+    connection.send_result(msg["id"], hub.snapshot(connection.user))
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
@@ -108,7 +108,7 @@ def ws_subscribe(hass, connection, msg):
     def forward() -> None:
         hub = _hub(hass)
         if hub is not None:
-            connection.send_message(websocket_api.event_message(msg["id"], hub.snapshot()))
+            connection.send_message(websocket_api.event_message(msg["id"], hub.snapshot(connection.user)))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATED, forward)
     connection.send_result(msg["id"])
