@@ -110,6 +110,7 @@ class HeatingHub:
         self._watch_unsub = None
         self._applied_at: dict[str, datetime] = {}
         self._unsubs: list = []
+        self._known_thermostats: frozenset[str] = frozenset()
         self._known_rooms: frozenset[str] = frozenset()
         self._known_zones: frozenset[str] = frozenset()
         # 1.8: last truth of each rule trigger (None until primed), offline thermostats, HA users
@@ -146,6 +147,7 @@ class HeatingHub:
         if self.data["active_profile"] not in self.profile_ids:
             self.data["active_profile"] = self.profile_ids[0]
         self._sync_thermostats()
+        self._known_thermostats = self.enabled_thermostats()
         self._known_rooms = frozenset(self.rooms_with_thermostats())
         self._known_zones = frozenset(self.zones_with_thermostats())
         await self._async_save()
@@ -276,6 +278,9 @@ class HeatingHub:
         if override and ar.async_get(self.hass).async_get_area(override):
             return override
         return self.ha_area(entity_id)
+
+    def enabled_thermostats(self) -> frozenset[str]:
+        return frozenset(eid for eid, cfg in self.data["thermostats"].items() if cfg.get("enabled", False))
 
     def rooms_with_thermostats(self) -> set[str]:
         return {
@@ -676,8 +681,12 @@ class HeatingHub:
             await self.async_evaluate(force=True, only=reevaluate)
         rooms = frozenset(self.rooms_with_thermostats())
         zones = frozenset(self.zones_with_thermostats())
-        if structure and (rooms != self._known_rooms or zones != self._known_zones):
-            # Room and zone switches are entities: reload so they appear/disappear.
+        thermostats = self.enabled_thermostats()
+        if structure and (
+            rooms != self._known_rooms or zones != self._known_zones or thermostats != self._known_thermostats
+        ):
+            # Switches and target sensors are entities: reload so they appear/disappear.
+            self._known_thermostats = thermostats
             self._known_rooms = rooms
             self._known_zones = zones
             self.hass.config_entries.async_schedule_reload(self.entry.entry_id)

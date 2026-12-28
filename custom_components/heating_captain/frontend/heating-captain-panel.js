@@ -771,7 +771,7 @@ class HeatingCaptainPanel extends HTMLElement {
         if (!Number.isNaN(lv)) pts.push([Date.now(), lv]);
       }
       return `<div class="kt" style="--kc:${t.color}">
-        <div class="kring">${H.ring(t.ring ?? 72, t.color, { size: 64, stroke: 4 })}<ha-icon icon="${t.icon}"></ha-icon></div>
+        <div class="kring">${H.ring(t.ring ?? 72, t.color, { size: 64, stroke: 4 })}<ha-icon icon="${H.esc(t.icon)}"></ha-icon></div>
         <div class="kb"><div class="kl" ${t.notr ? "data-notr" : ""}>${H.esc(t.label)}</div><div class="kval ${t.small ? "txt" : ""}"><span data-notr>${t.v}</span><small data-notr>${H.esc(t.u)}</small></div><div class="ks">${t.sub || "&nbsp;"}</div></div>
         <div class="kspark">${pts ? H.spark(pts, t.color) : ""}</div>
       </div>`;

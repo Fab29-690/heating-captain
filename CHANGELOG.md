@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+
+- Escape the profile icon in the key figure tiles of the panel.
+- Create or remove the target temperature sensor as soon as a thermostat is enabled or disabled, without a manual reload.
+
 ## 1.2.1
 
 This patch addresses the four items from the HACS review.
