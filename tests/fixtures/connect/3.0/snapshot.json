@@ -1,0 +1,31 @@
+{
+  "plugin_id": "shutter_captain",
+  "schema_version": "3.0",
+  "generated_at": "2026-12-17T09:00:00+00:00",
+  "rooms": [
+    {
+      "area_id": "living",
+      "floor_id": "ground",
+      "capabilities": {
+        "shutter.state": [
+          {
+            "source": {
+              "plugin_id": "shutter_captain",
+              "config_entry_id": "partner",
+              "area_id": "living",
+              "floor_id": "ground",
+              "entity_id": "cover.front",
+              "entity_registry_id": "reg2",
+              "device_id": "dev2"
+            },
+            "unit": "%",
+            "value": 70,
+            "kind": "measured",
+            "quality": "ok",
+            "measured_at": "2026-12-17T09:00:00+00:00"
+          }
+        ]
+      }
+    }
+  ]
+}

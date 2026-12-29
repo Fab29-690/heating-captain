@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from .captain_contract import ACTIVITIES
 from .const import DAYS, PRESETS
 
 if TYPE_CHECKING:
@@ -23,8 +24,10 @@ TRIGGERS = (
     "room_above",
     "entity_state",
     "sensor_offline",
+    "room_activity",
 )
-CONDITIONS = ("time_between", "weekdays", "presence", "outdoor_below", "outdoor_above", "entity_state")
+NO_ACTIVITY = "none"
+CONDITIONS = ("time_between", "weekdays", "presence", "outdoor_below", "outdoor_above", "entity_state", "room_activity")
 ACTIONS = ("set_profile", "set_global_mode", "override", "room_mode", "room_boost", "set_season", "notify")
 LEVELS = ("info", "warn", "error")
 ROLES = ("admin", "user", "readonly")
@@ -68,6 +71,13 @@ def _days(value: Any) -> list[str]:
     return days or list(DAYS)
 
 
+def _activity(raw: dict[str, Any]) -> dict[str, Any]:
+    kind = raw.get("activity")
+    if kind != NO_ACTIVITY and kind not in ACTIVITIES:
+        raise ValueError(f"activity {kind}")
+    return {"area_id": raw.get("area_id") or None, "activity": kind}
+
+
 def clean_trigger(raw: dict[str, Any]) -> dict[str, Any]:
     t = raw.get("type")
     if t not in TRIGGERS:
@@ -89,6 +99,8 @@ def clean_trigger(raw: dict[str, Any]) -> dict[str, Any]:
     elif t == "sensor_offline":
         out["entity"] = _entity(raw.get("entity"))
         out["minutes"] = max(0, min(1440, int(raw.get("minutes") or 5)))
+    elif t == "room_activity":
+        out |= _activity(raw)
     return out
 
 
@@ -110,6 +122,8 @@ def clean_condition(raw: dict[str, Any]) -> dict[str, Any]:
     elif t == "entity_state":
         out["entity"] = _entity(raw.get("entity"))
         out["state"] = str(raw.get("state") or "on").strip()[:60]
+    elif t == "room_activity":
+        out |= _activity(raw)
     return out
 
 
@@ -228,6 +242,15 @@ def _state_is(hub: HeatingHub, entity: str, state: str) -> bool:
     return st is not None and str(st.state).lower() == state.lower()
 
 
+def activity_is(hub: HeatingHub, item: dict[str, Any]) -> bool | None:
+    """Light Captain reports this activity. None while it reports nothing at all, so no rule fires by mistake."""
+    found = hub.room_activities()
+    if found is None:
+        return None
+    kinds = [found[item["area_id"]]] if found.get(item["area_id"]) else [] if item["area_id"] else list(found.values())
+    return not kinds if item["activity"] == NO_ACTIVITY else item["activity"] in kinds
+
+
 def trigger_active(hub: HeatingHub, trig: dict[str, Any], now: datetime, last: bool | None, presence: dict) -> bool | None:
     """Current truth of a trigger (None = cannot be evaluated). Temperature triggers use a hysteresis."""
     t = trig["type"]
@@ -258,6 +281,8 @@ def trigger_active(hub: HeatingHub, trig: dict[str, Any], now: datetime, last: b
         if str(st.state) not in OFFLINE:
             return False
         return (now - st.last_changed).total_seconds() >= trig.get("minutes", 5) * 60
+    if t == "room_activity":
+        return activity_is(hub, trig)
     return None
 
 
@@ -278,6 +303,8 @@ def condition_ok(hub: HeatingHub, cond: dict[str, Any], now: datetime, presence:
         return out < cond["temp"] if t == "outdoor_below" else out > cond["temp"]
     if t == "entity_state":
         return _state_is(hub, cond["entity"], cond["state"])
+    if t == "room_activity":
+        return activity_is(hub, cond) is True
     return False
 
 

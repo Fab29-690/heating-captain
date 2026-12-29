@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DOMAIN = "heating_captain"
 NAME = "Heating Captain"
-VERSION = "1.2.2"
+VERSION = "1.11.1"
 
 PANEL_URL = "heating-captain"
 PANEL_ELEMENT = "heating-captain-panel"
@@ -23,6 +23,29 @@ DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 MAX_POINTS_PER_DAY = 24
 
 DEFAULT_SETTINGS = {
+    "adaptive_preheat": False,
+    "detect_airing": False,
+    "captain_connect": False,
+    "connect_v3": False,
+    "connect_thermal": False,
+    "connect_modes": False,
+    "connect_geometry": False,
+    "connect_light": False,
+    "connect_test": False,
+    "connect_solar": False,
+    "connect_mode": "local",
+    "connect_checks": False,
+    "connect_weekly": False,
+    "connect_journal": False,
+    "connect_fallback": False,
+    "connect_backup": "",
+    "connect_predict": False,
+    "connect_learn": False,
+    "connect_dashboard": False,
+    "connect_eco": False,
+    "connect_vacation": False,
+    # Holiday at home: Monday to Friday use the plan of Saturday
+    "connect_holiday_week": False,
     "min_temp": 5.0,
     "max_temp": 30.0,
     "step": 0.5,
@@ -106,11 +129,28 @@ DEFAULT_SETTINGS = {
     "notify_service": "",
     "notify_levels": ["error", "warn"],
     "notify_persistent": False,
+    # --- Schutz (1.9)
+    # Warn when a room stays so humid that mould can grow at the outer wall. Only reads and reports.
+    "mould_warning": False,
+    # Areas to watch, empty = every room with an active thermostat.
+    "mould_rooms": [],
+    "mould_building": "normal",
+    # Open the chosen valves for a few minutes once a week outside the heating season.
+    "valve_protect": False,
+    "valve_protect_thermostats": [],
+    "valve_protect_day": "sat",
+    "valve_protect_time": "11:00",
+    "valve_protect_minutes": 5,
+    # First and last month, both included. May run over the turn of the year.
+    "valve_protect_from": 5,
+    "valve_protect_to": 9,
     # --- Dashboard: ordered list of visible items, rooms hidden inside zones, look.
     "dashboard": {},
     # --- Energie & Statistik: hidden key figures and charts, rooms in the indoor chart, own charts.
     "statistics": {},
 }
+# How well the coldest corner keeps the warmth of the room (temperature factor fRsi, 0.7 = minimum of DIN 4108-2).
+MOULD_BUILDINGS = {"old": 0.6, "normal": 0.7, "new": 0.8}
 STAT_KPIS = ("cons", "heat", "cop", "cost", "costheat", "compare")
 STAT_CHARTS = ("bars", "climate", "flow", "gens", "rooms")
 STAT_HOURS = (6, 24, 48, 168)
@@ -131,7 +171,7 @@ FLOW_COMPONENTS = (
     "pressure", "fault", "overtemp", "frost",
 )
 CIRCUIT_TYPES = ("floor", "radiator")
-CIRCUIT_ENTITY_KEYS = ("thermostat", "flow", "supply", "return", "valve", "radiator_temp")
+CIRCUIT_ENTITY_KEYS = ("thermostat", "flow", "supply", "return", "valve", "radiator_temp", "power", "energy")
 PRESENCE_DOMAINS = ("person", "device_tracker", "binary_sensor", "input_boolean", "group", "zone", "sensor", "switch")
 WINDOW_ACTIONS = ("lower", "off", "pause", "none")
 DASHBOARD_FIXED_ITEMS = ("hero", "season", "presence", "floors", "flow", "rest")
@@ -178,4 +218,4 @@ FALLBACK_SCHEDULE = DEFAULT_SCHEDULES["komfort"]
 COLOR_KEYS = ("bg", "card", "text", "accent")
 
 # Start page editor (1.2): widgets of the Heating Captain dashboard.
-HOME_WIDGETS = ("contacts", "kpis", "notices", "rooms", "circuits", "quick", "trend", "weather", "saving", "status", "energy", "brand", "note", "entities")
+HOME_WIDGETS = ("connect", "contacts", "kpis", "notices", "rooms", "circuits", "quick", "trend", "weather", "saving", "status", "energy", "brand", "note", "entities")

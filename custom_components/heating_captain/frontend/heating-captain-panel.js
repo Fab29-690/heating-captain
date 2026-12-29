@@ -1,12 +1,28 @@
+import { heatingSetup } from "./setup.js?v=guide4";
+import { bindCare, carePage, mouldInfo } from "./care.js?v=care1";
+import { canManageRooms, editRoom } from "./rooms.js?v=rooms1";
+import { observeAppearance } from "./captain-appearance.js";
+import { deviationsView, followView, followValues, placeHouse } from "./captain-deviations.js?v=1.11.0";
+
 /* Heating Captain – sidebar panel.
  * Navigation (9 Bereiche): Dashboard · Räume & Thermostate · Heizungsanlage · Heizkreise · Zeitprogramme ·
- * Energie & Statistik · Automatisierungen · Meldungen · Einstellungen
+ * Raumanalyse · Energie & Statistik · Meldungen · Einstellungen (mit Automatisierungen und Captain Connect)
  */
 
 // Same version query as the panel itself, so a browser never mixes a new panel with an old cached card.
 const HC_CARD_URL = new URL(`heating-captain-card.js${new URL(import.meta.url).search}`, import.meta.url).href;
 
+// Kinds of room activity that Light Captain can report, in the words of its own menu.
+// Own table instead of the common dictionary, which would also translate a room called „Gäste“.
+const ACTIVITY = [["work", "Arbeiten", "Working", "Travail"], ["read", "Lesen", "Reading", "Lecture"], ["cook", "Kochen", "Cooking", "Cuisine"],
+  ["tv", "Fernsehen", "Watching TV", "Télévision"], ["dine", "Essen", "Dining", "Repas"], ["relax", "Entspannen", "Relaxing", "Détente"],
+  ["sleep", "Schlafen", "Sleeping", "Sommeil"], ["clean", "Reinigen", "Cleaning", "Ménage"], ["guests", "Gäste da", "Guests", "Invités"],
+  ["none", "Keine Aktivität", "No activity", "Aucune activité"]];
+
 const SNAP_MIN = 15; // minutes
+// Own pages that are reached through the settings chips instead of the menu.
+const SETTINGS_PAGES = ["automations", "connect"];
+const MENU_KEY = "heating-captain-menu"; // per browser: "full", "min" = icons only, "off" = hidden
 const CHART_WIDE = { w: 1000, h: 320, l: 46, r: 16, t: 26, b: 30 };
 const CHART_NARROW = { w: 560, h: 340, l: 40, r: 12, t: 26, b: 30 };
 const chartDims = () => (window.innerWidth < 760 ? CHART_NARROW : CHART_WIDE);
@@ -24,13 +40,17 @@ class HeatingCaptainPanel extends HTMLElement {
     this._ed = null; // editor state
     this._drag = null;
     this._lastLive = 0;
+    try { this._menu = localStorage.getItem(MENU_KEY) || "full"; } catch (_) { this._menu = "full"; }
     this._ready = import(HC_CARD_URL).then(() => { this.H = window.HeatingCaptain; });
   }
 
   set hass(hass) {
     const first = !this._hass;
+    const registryChanged = !first && ["areas","entities","devices"].some(k => this._hass[k] !== hass[k]);
     this._hass = hass;
+    this.houseCard?.update(hass);
     if (first) this._connect();
+    else if (registryChanged && this._snap) this._load();
     // Live temperatures: refresh lightly, never while editing/dragging.
     const now = Date.now();
     if (this._snap && !this._drag && ["overview", "flow", "rooms", "circuits", "energy", "messages"].includes(this._tab) && !this._plantEdit && !this._circDirty && !this._eEdit && !this._homeEdit && now - this._lastLive > 5000 && !this._inputFocused()) {
@@ -43,10 +63,15 @@ class HeatingCaptainPanel extends HTMLElement {
   set panel(v) { this._panel = v; }
 
   connectedCallback() {
+    this._stopAppearance = observeAppearance(() => {
+      if (this.H) this.setAttribute("data-hc-theme", this.H.theme(this._snap));
+    });
     this._timer = setInterval(() => this._load(), 60000);
   }
 
   disconnectedCallback() {
+    this._homeDragEnd?.(false);
+    this._stopAppearance?.();
     clearInterval(this._timer);
     if (this._unsub) this._unsub.then((u) => u && u()).catch(() => {});
     this._unsub = null;
@@ -159,7 +184,7 @@ class HeatingCaptainPanel extends HTMLElement {
   // ------------------------------------------------------------------- render
 
   _render() {
-    if (!this.H) return;
+    if (!this.H || this._homeDragEnd || this.shadowRoot.querySelector("dialog.ha-room[open]")) return;
     const H = this.H;
     H.setLang(this._snap, this._hass);
     // Old tab ids (links, saved state) map onto the new areas.
@@ -173,25 +198,33 @@ class HeatingCaptainPanel extends HTMLElement {
       ["flow", "mdi:water-boiler", "Heizungsanlage", "Wärmeerzeuger und technische Daten"],
       ["circuits", "mdi:pipe-valve", "Heizkreise", "Fußbodenheizung, Heizkörper, Pumpen und Ventile"],
       ["schedules", "mdi:calendar-clock", "Zeitprogramme", "Wochenpläne und Betriebszeiten"],
+      ["analysis", "mdi:chart-timeline-variant", "Raumanalyse", "Temperaturverlauf, Diagnose und Prognose"],
       ["energy", "mdi:lightning-bolt-outline", "Energie & Statistik", "Verbrauch, Kosten und Effizienz"],
-      ["automations", "mdi:robot-outline", "Automatisierungen", "Intelligente Regeln und Szenarien"],
       ["messages", "mdi:bell-outline", "Meldungen", "Warnungen, Fehler und Ereignisse"],
       ["settings", "mdi:cog-outline", "Einstellungen", "Geräte, Schnittstellen und Systemkonfiguration"],
     ];
+    const navTab = SETTINGS_PAGES.includes(this._tab) ? "settings" : this._tab;
     let body = "";
     if (this._error) body = `<div class="card msg">${H.esc(this._error)}<br><br>Ist die Integration „Heating Captain“ unter Einstellungen → Geräte & Dienste hinzugefügt?</div>`;
     else if (!this._snap) body = `<div class="card msg">Lade …</div>`;
-    else body = { overview: () => this._overview(), flow: () => this._flow(), rooms: () => this._rooms(), circuits: () => this._circuits(), schedules: () => this._schedules(), energy: () => this._energy(), automations: () => this._automations(), messages: () => this._messagesPage(), settings: () => this._settings() }[this._tab]();
+    else body = { connect: () => this._settings(), analysis: () => this._analysis(), overview: () => this._overview(), flow: () => this._flow(), rooms: () => this._rooms(), circuits: () => this._circuits(), schedules: () => this._schedules(), energy: () => this._energy(), automations: () => this._settings(), messages: () => this._messagesPage(), settings: () => this._settings() }[this._tab]();
 
     const scrollY = this.shadowRoot.querySelector(".content")?.scrollTop || 0;
     const navX = this.shadowRoot.querySelector(".nav")?.scrollLeft || 0;
     this.setAttribute("data-hc-theme", H.theme(this._snap));
     H.applyColors(this, this._snap);
     const st = this._snap ? this._sysStatus(msgCount) : null;
-    const tabInfo = tabs.find((x) => x[0] === this._tab) || tabs[0];
+    const tabInfo = tabs.find((x) => x[0] === navTab) || tabs[0];
     const rohint = role === "readonly" ? `<div class="hint rohint"><ha-icon icon="mdi:eye-outline"></ha-icon><span>Nur-Lesen: Du kannst alles ansehen, aber nichts ändern.</span></div>` : role === "user" && this._tab === "settings" ? `<div class="hint rohint"><ha-icon icon="mdi:lock-outline"></ha-icon><span>Einstellungen kann nur ein Administrator von Heating Captain ändern.</span></div>` : "";
     this.shadowRoot.innerHTML = `
-      <style>${H.SHARED_CSS}${PANEL_CSS}</style>
+      <style>${H.SHARED_CSS}${PANEL_CSS}
+        .ha-room{width:min(420px,90vw);box-sizing:border-box;padding:20px;border-radius:18px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);overflow-wrap:anywhere}
+        .ha-room::backdrop{background:#0009}
+        .ha-room :is(input,select){display:block;width:100%;max-width:100%;box-sizing:border-box;margin:6px 0 14px;padding:10px;font:inherit}
+        .ha-room footer{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+        .ha-room footer button{white-space:normal;min-height:44px}
+        .ha-room [role=alert]{color:var(--error-color)}
+      </style>
       <div class="layout">
         <aside class="side">
           <div class="brand">
@@ -199,10 +232,12 @@ class HeatingCaptainPanel extends HTMLElement {
             <span class="logo">${H.logo(52)}</span>
             <div class="appname"><span data-notr>Heating</span> <span data-notr>Captain</span></div>
             <div class="version" title="Heating Captain Version" data-notr>v${H.esc(this._snap?.version || "")}</div>
+            <button class="icon plain navtoggle" data-nav-toggle></button>
+            <button class="icon plain navhide" data-nav-hide title="Menü ausblenden"><ha-icon icon="mdi:close"></ha-icon></button>
           </div>
-          <nav class="nav">${tabs.map(([id, icon, label]) => `<button class="tab ${this._tab === id ? "on" : ""}" data-tab="${id}"><ha-icon icon="${icon}"></ha-icon><span>${label}</span>${id === "messages" && msgCount ? `<b class="navbadge" data-notr>${msgCount}</b>` : ""}</button>`).join("")}</nav>
+          <nav class="nav">${tabs.map(([id, icon, label]) => `<button class="tab ${navTab === id ? "on" : ""}" data-tab="${id}" title="${label}"><ha-icon icon="${icon}"></ha-icon><span>${label}</span>${id === "messages" && msgCount ? `<b class="navbadge" data-notr>${msgCount}</b>` : ""}</button>`).join("")}</nav>
           ${st ? `<div class="sidestat ${st.ok ? "ok" : "warn"}">
-            <div class="ssrow"><i class="dot"></i><b>${st.ok ? "System OK" : st.short}</b></div>
+            <div class="ssrow" title="${st.ok ? "System OK" : H.esc(st.short)}"><i class="dot"></i><b>${st.ok ? "System OK" : st.short}</b></div>
             <div class="ssrow lu"><span><span>Letzte Aktualisierung</span>:<br><span data-notr>${H.esc(this._clock(this._snapAt))}</span></span><button class="icon plain" data-refresh title="Aktualisieren"><ha-icon icon="mdi:refresh"></ha-icon></button></div>
           </div>` : ""}
         </aside>
@@ -213,10 +248,47 @@ class HeatingCaptainPanel extends HTMLElement {
       </div>`;
     const menu = this.shadowRoot.querySelector("ha-menu-button");
     if (menu) { menu.hass = this._hass; menu.narrow = this._narrow; }
+    this._bindMenu();
     H.translate(this.shadowRoot);
+    this._placeHouse();
+    if (this.shadowRoot.querySelector("[data-setup-guide]")) heatingSetup(this);
     this.shadowRoot.querySelector(".content").scrollTop = scrollY;
     this.shadowRoot.querySelector(".nav").scrollLeft = navX;
     this._bind();
+  }
+
+  /** Menu: full, icons only or hidden. No re-render, so open forms keep their input. */
+  _bindMenu() {
+    const root = this.shadowRoot;
+    const layout = root.querySelector(".layout");
+    const toggle = root.querySelector("[data-nav-toggle]");
+    const showBtn = root.querySelector("[data-nav-show]");
+    const show = () => {
+      layout.classList.toggle("navmin", this._menu === "min");
+      // Without the header there is no button to bring the menu back.
+      layout.classList.toggle("navoff", this._menu === "off" && !!showBtn);
+      const min = this._menu === "min";
+      const label = this.H.t(min ? "Menü ausklappen" : "Menü einklappen");
+      toggle.title = label;
+      toggle.setAttribute("aria-label", label);
+      toggle.setAttribute("aria-expanded", String(!min));
+      toggle.innerHTML = `<ha-icon icon="${min ? "mdi:menu" : "mdi:menu-open"}"></ha-icon>`;
+    };
+    const set = (menu) => {
+      this._menu = menu;
+      try { localStorage.setItem(MENU_KEY, menu); } catch (_) { /* only this session */ }
+      show();
+    };
+    show();
+    toggle.onclick = () => set(this._menu === "min" ? "full" : "min");
+    root.querySelector("[data-nav-hide]").onclick = () => { this._menuBack = this._menu; set("off"); showBtn?.focus(); };
+    if (showBtn) showBtn.onclick = () => { set(this._menuBack === "min" ? "min" : "full"); toggle.focus(); };
+  }
+
+  /** House mode of 3D Captain above the widgets. Hidden without 3D Captain. */
+  _placeHouse() {
+    if (this.H) placeHouse(this, this.shadowRoot.querySelector("[data-house]"), this._hass,
+      { self: "heating_captain", en: this.H.lang() === "en", readonly: !!this._snap && this._role() === "readonly" });
   }
 
   _overview() {
@@ -235,7 +307,7 @@ class HeatingCaptainPanel extends HTMLElement {
     const main = widgets.filter((w) => w.area !== "side"), side = widgets.filter((w) => w.area === "side");
     const render = (w) => this._widget(w, ctx);
     return `
-      ${E ? this._homeBar() : ""}
+      ${E ? this._homeBar() : `<div data-house></div>`}
       <div class="dash ${E ? "editing" : ""}">
         <div class="dmain wgrid" data-warea="main">${main.map(render).join("")}${E ? `<div class="wdrop">Widgets hierher ziehen</div>` : ""}</div>
         <aside class="dside" data-warea="side">${side.map(render).join("")}${E ? `<div class="wdrop">Widgets hierher ziehen</div>` : ""}</aside>
@@ -277,6 +349,7 @@ class HeatingCaptainPanel extends HTMLElement {
       trend: { name: "Temperaturverlauf", icon: "mdi:chart-line", size: 3 },
       energy: { name: "Energie", icon: "mdi:flash-outline", size: 3 },
       weather: { name: "Wetter", icon: "mdi:weather-partly-cloudy", area: "side" },
+      connect: { name: "Captain Connect", icon: "mdi:link-variant", area: "side" },
       contacts: { name: "Fenster & Türen", icon: "mdi:window-open-variant", area: "side" },
       saving: { name: "Energiesparen", icon: "mdi:leaf", area: "side" },
       status: { name: "Systemstatus", icon: "mdi:shield-check-outline", area: "side" },
@@ -330,6 +403,8 @@ class HeatingCaptainPanel extends HTMLElement {
     const snap = this._snap;
     const collapse = open ? `<button class="icon plain" data-wopen="${H.esc(w.id)}" title="Minimieren"><ha-icon icon="mdi:chevron-up"></ha-icon></button>` : "";
     switch (w.type) {
+      case "connect": return `<section class="card pc">${this._chead(T.icon, "", T.name, collapse)}
+        <a href="#" data-gotab="connect">${this._connectionStatus(true)}</a></section>`;
       case "kpis": return `<div class="kpirow">${this._dashKpis(ctx.all, w.items)}</div>`;
       case "notices": { const html = `${this._overrideBanner()}${H.presenceHtml(snap)}${ctx.out}`; return html.trim() ? `<div class="wstack">${html}</div>` : ""; }
       case "rooms": return `<section class="card pc roomsc">
@@ -454,7 +529,7 @@ class HeatingCaptainPanel extends HTMLElement {
     const add = Object.entries(types).filter(([k, t]) => t.multi || !used.has(k));
     return `<div class="card hbar">
       <div class="row wrap gap"><div class="grow"><div class="h2"><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon>Startseite bearbeiten</div>
-        <div class="sub">Widgets am Griff <ha-icon icon="mdi:drag" class="inl"></ha-icon> ziehen, mit S / M / L die Breite ändern, minimieren oder entfernen. Gilt für alle Benutzer.</div></div>
+        <div class="sub">Widgets mit der Maus anfassen und verschieben, auf dem Touchscreen am Griff <ha-icon icon="mdi:drag" class="inl"></ha-icon> ziehen. Mit S / M / L die Breite ändern, minimieren oder entfernen. Gilt für alle Benutzer.</div></div>
         <button class="btn" data-home-reset><ha-icon icon="mdi:restore"></ha-icon><span>Standard</span></button>
         <button class="btn" data-home-cancel>Verwerfen</button><button class="btn primary" data-home-save><ha-icon icon="mdi:content-save"></ha-icon><span>Speichern</span></button></div>
       <div class="row wrap gap section">
@@ -531,43 +606,119 @@ class HeatingCaptainPanel extends HTMLElement {
       const home = { title: E.title, subtitle: E.subtitle, header_art: E.header_art, widgets: E.widgets };
       if (await this._ws({ type: `${D}/save_settings`, settings: { home } }, H.t("Startseite gespeichert"))) { this._homeEdit = null; this._formDirty = false; redo(); }
     });
-    // drag & drop between and within the two areas (mouse, pen or finger)
-    root.querySelectorAll(".whandle").forEach((h) => (h.onpointerdown = (ev) => {
+    // Mouse and pen grab a widget anywhere, a finger only at the handle so the page still scrolls.
+    root.querySelectorAll(".dash.editing [data-w]").forEach((el) => (el.onpointerdown = (ev) => {
+      if (ev.button !== 0 || !ev.isPrimary || ev.target.closest("button, input, select, textarea, a, .wcfg")) return;
+      if (ev.pointerType === "touch" && !ev.target.closest(".whandle")) return;
       ev.preventDefault();
-      const el = h.closest("[data-w]");
-      const ghost = el.cloneNode(true);
-      const r0 = el.getBoundingClientRect();
-      Object.assign(ghost.style, { position: "fixed", left: `${r0.left}px`, top: `${r0.top}px`, width: `${r0.width}px`, height: `${Math.min(r0.height, 160)}px`, overflow: "hidden", pointerEvents: "none", zIndex: 50, opacity: ".85" });
-      ghost.classList.add("wghost");
-      root.appendChild(ghost);
-      el.classList.add("wdragging");
-      const dx = ev.clientX - r0.left, dy = ev.clientY - r0.top;
-      this._drag = true;
-      const move = (e) => {
-        ghost.style.left = `${e.clientX - dx}px`; ghost.style.top = `${e.clientY - dy}px`;
-        const under = root.elementFromPoint(e.clientX, e.clientY);
-        const area = under?.closest?.("[data-warea]");
-        if (!area) return;
-        const tgt = under.closest("[data-w]");
-        if (tgt && tgt !== el && area.contains(tgt)) {
-          const b = tgt.getBoundingClientRect();
-          const before = area.dataset.warea === "side" ? e.clientY < b.top + b.height / 2 : (e.clientY < b.top + b.height / 2 && e.clientX < b.right) || e.clientX < b.left + b.width / 2;
-          area.insertBefore(el, before ? tgt : tgt.nextSibling);
-        } else if (!tgt) area.insertBefore(el, area.querySelector(".wdrop"));
-        // auto-scroll near the edges
-        const sc = root.querySelector(".content");
-        if (sc) { if (e.clientY < 80) sc.scrollTop -= 12; else if (e.clientY > window.innerHeight - 60) sc.scrollTop += 12; }
-      };
-      const up = () => {
-        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
-        ghost.remove(); el.classList.remove("wdragging"); this._drag = false;
-        const order = [];
-        root.querySelectorAll("[data-warea]").forEach((a) => a.querySelectorAll(":scope > [data-w]").forEach((n) => order.push([n.dataset.w, a.dataset.warea])));
-        E.widgets = order.map(([id, area]) => ({ ...find(id), area }));
-        redo();
-      };
-      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+      this._homeDragStart(el, ev);
     }));
+  }
+
+  /** Move a widget: the page stays still, a line shows where it lands. Escape cancels. */
+  _homeDragStart(el, ev) {
+    const root = this.shadowRoot, E = this._homeEdit, id = el.dataset.w;
+    const content = root.querySelector(".content");
+    const line = document.createElement("div");
+    line.className = "wline";
+    const startX = ev.clientX, startY = ev.clientY;
+    let x = startX, y = startY, ghost = null, dx = 0, dy = 0, drop = null, frame = 0;
+    this._homeDragEnd?.(false);
+
+    const lift = () => {
+      const r = el.getBoundingClientRect();
+      const width = Math.min(r.width, 420), height = Math.min(r.height, 160);
+      dx = (startX - r.left) * (width / r.width);
+      dy = Math.min(startY - r.top, height - 20);
+      ghost = el.cloneNode(true);
+      ghost.querySelector(".wcfg")?.remove(); // its radio buttons would uncheck the originals
+      ghost.classList.add("wghost");
+      Object.assign(ghost.style, { width: `${width}px`, height: `${height}px` });
+      root.append(ghost, line);
+      el.classList.add("wdragging");
+      content.classList.add("wmoving");
+      this._drag = true;
+      frame = requestAnimationFrame(tick);
+    };
+
+    const gap = (r) => [Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0)];
+    /** {area, before} at the pointer (before = null: at the end), plus where to draw the line. */
+    const locate = () => {
+      const view = content.getBoundingClientRect(), own = el.getBoundingClientRect();
+      if (x < view.left || x > view.right || y < view.top || y > view.bottom) return null;
+      if (gap(own).every((d) => d === 0)) return null;
+      const nearest = (nodes, score) => nodes.map((n) => { const r = n.getBoundingClientRect(); return { n, r, d: score(...gap(r)) }; }).sort((p, q) => p.d - q.d)[0];
+      // The column under the pointer wins, even below its last widget.
+      const area = nearest([...root.querySelectorAll("[data-warea]")], (gx, gy) => gx * 10000 + gy).n;
+      const { n, r } = nearest([...area.children].filter((c) => c !== el), Math.hypot);
+      const others = [...area.querySelectorAll(":scope > [data-w]")].filter((c) => c !== el);
+      let before = null, edge = "top";
+      if (n.dataset.w) {
+        const edges = [["top", Math.abs(y - r.top)], ["bottom", Math.abs(y - r.bottom)]];
+        // Left and right only make sense where another widget fits beside it.
+        if (r.width < area.clientWidth * 0.9) edges.push(["left", Math.abs(x - r.left)], ["right", Math.abs(x - r.right)]);
+        edge = edges.sort((p, q) => p[1] - q[1])[0][0];
+        before = edge === "top" || edge === "left" ? n : others[others.indexOf(n) + 1] || null;
+      }
+      const next = el.nextElementSibling;
+      if (el.parentElement === area && before === (next?.dataset.w ? next : null)) return null; // stays where it is
+      return { area: area.dataset.warea, before: before?.dataset.w ?? null, edge, r };
+    };
+
+    const paint = () => {
+      ghost.style.left = `${x - dx}px`; ghost.style.top = `${y - dy}px`;
+      drop = locate();
+      line.hidden = !drop;
+      if (!drop) return;
+      const { r, edge } = drop, upright = edge === "left" || edge === "right";
+      Object.assign(line.style, {
+        left: `${edge === "left" ? r.left - 10 : edge === "right" ? r.right + 6 : r.left}px`,
+        top: `${edge === "top" ? r.top - 10 : edge === "bottom" ? r.bottom + 6 : r.top}px`,
+        width: `${upright ? 4 : r.width}px`, height: `${upright ? r.height : 4}px`,
+      });
+    };
+
+    // Runs every frame, so the page also scrolls while the pointer rests at the edge.
+    const tick = () => {
+      const v = content.getBoundingClientRect();
+      const up = v.top + 70 - y, down = y - (v.bottom - 70);
+      if (up > 0) content.scrollTop -= Math.min(up, 70) / 4;
+      else if (down > 0) content.scrollTop += Math.min(down, 70) / 4;
+      paint();
+      frame = requestAnimationFrame(tick);
+    };
+
+    const move = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      x = e.clientX; y = e.clientY;
+      if (!ghost && Math.hypot(x - startX, y - startY) > 5) lift();
+    };
+    const up = (e) => { if (e.pointerId === ev.pointerId) { move(e); end(true); } };
+    const cancel = (e) => { if (e.pointerId === ev.pointerId) end(false); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(false); } };
+    const listeners = [["pointermove", move], ["pointerup", up], ["pointercancel", cancel], ["keydown", key]];
+
+    const end = (commit) => {
+      listeners.forEach(([type, fn]) => window.removeEventListener(type, fn, true));
+      cancelAnimationFrame(frame);
+      this._homeDragEnd = null;
+      if (!ghost) return; // just a click
+      if (commit) paint();
+      ghost.remove(); line.remove();
+      el.classList.remove("wdragging");
+      content.classList.remove("wmoving");
+      this._drag = false;
+      if (commit && drop) {
+        const widget = { ...E.widgets.find((w) => w.id === id), area: drop.area };
+        const rest = E.widgets.filter((w) => w.id !== id);
+        const at = drop.before ? rest.findIndex((w) => w.id === drop.before) : rest.length;
+        rest.splice(at, 0, widget);
+        E.widgets = rest;
+      }
+      this._render();
+    };
+    this._homeDragEnd = end;
+    listeners.forEach(([type, fn]) => window.addEventListener(type, fn, true));
   }
 
   // ----------------------------------------------------- Dashboard (Anthrazit)
@@ -598,8 +749,9 @@ class HeatingCaptainPanel extends HTMLElement {
     const date = now.toLocaleDateString(loc, { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
     const wx = out ? `<div class="wx"><ha-icon icon="${H.esc(out.icon)}" style="color:${this._wxColor(out.icon)}"></ha-icon><div><div class="wt" data-notr>${H.fmt(out.temp)} ${H.esc(out.unit)}</div><div class="ws" data-notr>${H.esc(this._hass?.config?.location_name || out.name)}</div></div></div><span class="vsep"></span>` : "";
     return `<header class="top ${dash ? "hero" : ""}">
+      <button class="icon plain navshow" data-nav-show title="Menü anzeigen"><ha-icon icon="mdi:menu"></ha-icon></button>
       <div class="ttl"><h1>${dash ? `<span data-notr>${H.esc(this._homeEdit ? this._homeEdit.title || "Heating Captain" : hc.title || "Heating Captain")}</span>` : tabInfo[2]}</h1><div class="tag">${dash && (this._homeEdit ? this._homeEdit.subtitle : hc.subtitle) ? `<span data-notr>${H.esc(this._homeEdit ? this._homeEdit.subtitle : hc.subtitle)}</span>` : tabInfo[3]}</div>
-        ${dash && !this._homeEdit && this._role() === "admin" ? `<button class="btn ghost hedit" data-home-edit><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon><span>Bearbeiten</span></button>` : ""}</div>
+        <div class="captain-look"><captain-appearance-v1 data-notr lang="${H.lang()}"></captain-appearance-v1></div></div>
       ${dash ? this._headerArt(this._homeEdit ? this._homeEdit.header_art : hc.header_art) : ""}
       <div class="topr">${wx}<div class="wx"><ha-icon icon="mdi:calendar-month-outline"></ha-icon><div><div class="wt sm" data-notr>${H.esc(date)}</div><div class="ws" data-notr>${H.esc(this._clock(now))}</div></div></div></div>
     </header>`;
@@ -779,6 +931,309 @@ class HeatingCaptainPanel extends HTMLElement {
   }
 
   /** Energy figures for the dashboard (today, yesterday, month, COP). null = no meter configured. */
+  _connectionStatus(compact=false) {
+    const {settings:s,connections=[]}=this._snap;
+    const tx=(de,en)=>this.H.lang()==="en"?en:de;
+    if(!s.captain_connect)return tx("Freigabe aus","Sharing off");
+    if(!connections.length)return tx("Shutter Captain nicht geladen","Shutter Captain not loaded");
+    const esc=this.H.esc;
+    const forecasts={off:tx("Aus","Off"),missing:tx("Wetter-Entität fehlt oder offline","Weather entity missing or offline"),
+      stale:tx("Veraltet","Stale"),empty:tx("Keine Stundenwerte","No hourly readings"),ok:tx("Aktuell","Current")};
+    return connections.map(c=>{
+      if(c.legacy||c.error)return tx("Partnerdiagnose nicht verfügbar","Partner diagnostics unavailable");
+      const links=c.links||[];
+      const status=c.test?tx("Testmodus","Test mode"):!c.active?tx("Automatik aus","Automation off"):
+        !links.length?tx("Keine Zuordnung","No pairing"):tx("Verbunden","Connected");
+      const title=esc(status)+" · "+links.length+" "+tx("Zuordnungen","pairings");
+      if(compact)return title;
+      const age=c.age!=null&&["ok","stale"].includes(c.forecast)?" · "+c.age+" min":"";
+      const rows=links.map(link=>{
+        const t=this._snap.thermostats.find(x=>x.entity_id===link.thermostat);
+        const area=t?.area_id?this._areaName(t.area_id)+" · ":"";
+        const issue=!link.online||!t?tx("Gerät fehlt oder offline","Device missing or offline"):
+          !t.enabled?tx("Thermostat deaktiviert","Thermostat disabled"):"";
+        return `<p><b>${esc(area+this._name(link.thermostat))} ↔ ${esc(link.name)}</b>
+          <br><small>${esc(link.thermostat)} ↔ ${esc(link.cover)}</small> ${issue}</p>`;
+      });
+      return `<h3>${title}</h3>${tx("Stundenprognose","Hourly forecast")} · ${esc((forecasts[c.forecast]||"—")+age)}${rows.join("")}`;
+    }).join("<br>");
+  }
+
+  _decision(t) {
+    const st=this._hass.states[t.entity_id];
+    const en=this.H.lang()==="en";
+    const reason=en?{window:"Window open",airing:"Ventilation detected",away:"Away",boost:"Boost",
+      override:"Temporary override",valve_care:"Valve protection is running",solar:"Setback for expected sunshine",preheat:"Preheating",return:"Heating up for your return",
+      room_off:"Room off",no_cool:"Cooling unsupported"}:{window:"Fenster geöffnet",airing:"Lüftung erkannt",away:"Abwesenheit",
+      boost:"Boost",override:"Temporäre Vorgabe",valve_care:"Ventilschutz läuft gerade",solar:"Absenkung wegen erwarteter Sonne",
+      preheat:"Vorheizen vor dem nächsten Schaltpunkt",return:"Heizt für deine Rückkehr vor",room_off:"Raum ausgeschaltet",no_cool:"Kühlen nicht unterstützt"};
+    const schedule=en?"Schedule"+(t.offset?" with offset":""):"Zeitplan"+(t.offset?" mit Temperaturkorrektur":"");
+    const why=t.mode==="manual"?(en?"Manual":"Handbetrieb"):reason[t.reason]||
+      (t.command?schedule:en?"No active target":"Keine aktive Vorgabe");
+    const action=(en?{heating:"Heating",cooling:"Cooling",idle:"Idle",off:"Off"}:
+      {heating:"Heizt",cooling:"Kühlt",idle:"Inaktiv",off:"Aus"})[st?.attributes?.hvac_action];
+    const target=t.mode!=="manual"&&t.applied!=null?" · "+this.H.fmt(t.applied,1)+" °C":"";
+    return this.H.esc((action?action+" · ":"")+why+target);
+  }
+
+  _featureControl([k,label,note]) {
+    const s=this._snap.settings;
+    const admin=this._role()==="admin";
+    const extended=["connect_modes","connect_geometry","connect_light","connect_solar"].includes(k);
+    const paused=(k.startsWith("connect_") && !s.captain_connect) ||
+      (k==="connect_thermal"&&!s.connect_v3) || (extended&&!(s.connect_v3&&s.connect_thermal));
+    return `<label style="display:block;padding:10px 0">
+      <input type="checkbox" data-intel="${k}" ${s[k]?"checked":""} ${admin&&!paused?"":"disabled"}> <b>${label}</b>
+      <div style="margin-left:24px">${note}</div></label>`;
+  }
+
+  _thermalValues(values) {
+    const lang=this.H.lang()==="en"?1:0, esc=this.H.esc;
+    const fields={
+      area:["Fläche","Area","m²"],height:["Raumhöhe","Height","m"],volume:["Volumen","Volume","m³"],
+      wall_area:["Außenwand","External wall","m²"],window_area:["Fenster","Window","m²"],
+      orientation:["Ausrichtung","Orientation","°"],material:["Material","Material"],flooring:["Boden","Floor"],
+      insulation:["Dämmung","Insulation"],radiator_position:["Heizkörper","Radiator"],floor_zones:["Heizzonen","Heating zones"],
+      adjacent:["Nachbarräume","Adjacent rooms"],wall_u:["U-Wert Wand","Wall U-value","W/(m²·K)"],
+      window_u:["U-Wert Fenster","Window U-value","W/(m²·K)"],irradiance:["Einstrahlung","Irradiance","W/m²"],
+      transmittance:["Energiedurchlass","Solar transmittance"],position:["Öffnung","Opening","%"],tilt:["Lamellen","Tilt","°"],
+      state:["Zustand","State"],shade:["Beschattung","Shade"],sun_protection:["Sonnenschutz","Sun protection"],
+      window_id:["Fenster","Window"],night_shade:["Nachtabschattung","Night shade"],mode:["Modus","Mode"],
+      occupancy:["Belegung","Occupancy"],activity:["Aktivität","Activity"],presence:["Anwesenheit","Presence"],homeoffice:["Homeoffice","Home office"],
+      sleep:["Schlaf","Sleep"],vacation:["Urlaub","Vacation"],comfort:["Komfort","Comfort"],
+      lighting_energy:["Lichtverbrauch","Lighting energy","kWh"],lighting_power:["Lichtleistung","Lighting power","W"],
+      trend:["Verlauf","Trend","K/h"],comfort_delta:["Sollabweichung","Deviation","K"],
+      eta:["Aufheizzeit","Warm-up","min"],minutes_per_k:["Trägheit","Thermal response","min/K"],
+      solar_w:["Sonnengewinn","Solar gain","W"],lighting_w:["Lichtwärme","Lighting heat","W"],
+      demand_w:["Wärmebedarf","Heat demand","W"],loss_w:["Wärmeverlust","Heat loss","W"],
+      sun_in:["Sonne in","Sun in","min"],proposed:["Solarvorschlag","Solar proposal","°C"],
+      shade_minutes:["Beschattung","Shade","min"],
+      planned:["Zeitplan","Scheduled","°C"],current:["Ist","Actual","°C"],target:["Gerätesoll","Reported target","°C"],
+      low:["Tief","Low","°C"],high:["Hoch","High","°C"],gain:["Sonnengewinn","Solar gain","min"],night:["Nacht","Night","min"]
+    };
+    return Object.entries(values).map(([k,v])=>{
+      const field=fields[k];
+      const value=typeof v==="boolean"?(v?["Ja","Yes"]:["Nein","No"])[lang]:v??"—";
+      return `<span>${esc(field?.[lang]||k)} <b>${esc(String(value))}</b> ${esc(v==null?"":field?.[2]||"")}</span>`;
+    }).join(" · ");
+  }
+
+  _thermalRooms() {
+    const rooms=this._snap.connect_analysis, esc=this.H.esc;
+    const tx=(de,en)=>this.H.lang()==="en"?en:de;
+    if(this._role()!=="admin"||!rooms?.length)return "";
+    return `<section class="card" style="margin-top:16px;overflow-wrap:anywhere">
+      <h3>${tx("Räume und Gebäudemodell","Rooms and building model")}</h3>
+      <p class="sub">${tx("Modellwerte sind Schätzungen. Sie ersetzen keine Heizlastberechnung.","Model estimates do not replace a heating load calculation.")}</p>
+      ${rooms.map(r=>{
+        const area=this._snap.areas?.find(a=>a.area_id===r.area_id);
+        const {planned,current,target}=r;
+        return `<div style="border-top:1px solid var(--divider-color);padding:12px 0">
+          <b>${esc(area?.name||r.area_id)}</b> · ${esc(r.entity_id)} ${r.covers.length?" ↔ "+esc(r.covers.join(", ")):""}
+          <div class="sub">${esc([r.profile,r.mode,r.reason].join(" · "))}</div>
+          <div>${this._thermalValues({planned,current,target})}</div>
+          <div>${this._thermalValues(r.model)}</div>
+          <div>${this._thermalValues(r.solar)} ${r.solar.proposed==null?tx("Keine solare Absenkung vorgeschlagen","No solar setback proposed"):""}</div></div>`;
+      }).join("")}</section>`;
+  }
+
+  _connectDeviations() {
+    if(!this._snap.settings.captain_connect || this._role()!=="admin")return "";
+    const items=this._snap.connect_deviations||[], en=this.H.lang()==="en", esc=this.H.esc;
+    const open=items.filter(d=>!d.accepted).length;
+    return `<section class="card" style="margin-top:16px"><h3>${en?"Differences":"Abweichungen"}${open?` (${open})`:""}</h3>
+      ${deviationsView(items,{self:"heating_captain",hass:this._hass,en,esc,button:(signature,accept,label)=>
+        `<button type="button" class="btn" data-cc-signature="${esc(signature)}" data-cc-accept="${accept}">${label}</button>`})}</section>`;
+  }
+
+  /** Heating Captain adopts the house mode of 3D Captain with its own profiles and presets. */
+  _houseFollow() {
+    const state=this._snap.connect_follow, en=this.H.lang()==="en", esc=this.H.esc;
+    if(!state||this._role()!=="admin")return "";
+    const actions=[...this._snap.profiles.map(p=>["profile:"+p.id,(en?"Profile ":"Profil ")+p.name]),
+      ...this._ruleOpts("preset").filter(([k])=>k!=="off").map(([k,l])=>["preset:"+k,(en?"All rooms ":"Alle Räume ")+l])];
+    const about=en?"Uses your profiles. “All rooms” sets one temperature until the next house mode. A preset you set by hand stays until you press “Adopt” in 3D Captain."
+      :"Verwendet deine Profile. „Alle Räume“ setzt eine Temperatur für das ganze Haus bis zum nächsten Hausmodus. Eine Vorgabe, die du selbst gesetzt hast, bleibt, bis du in 3D Captain „Übernehmen“ drückst.";
+    return `<section class="card" style="margin-top:16px"><h3>${en?"House mode":"Hausmodus"}</h3>
+      ${followView(state,{en,esc,actions,about,disabled:this._snap.settings.captain_connect?false:true})}
+      <button type="button" class="btn primary" data-follow-save ${this._snap.settings.captain_connect?"":"disabled"}>${en?"Save house mode":"Hausmodus speichern"}</button></section>`;
+  }
+
+  _connectNetwork() {
+    const rows=this._snap.connect_network;
+    if(!rows?.length || this._role()!=="admin")return "";
+    const esc=this.H.esc, en=this.H.lang()==="en", tx=(de,english)=>en?english:de;
+    const names={heating_captain:"Heating Captain",shutter_captain:"Shutter Captain",
+      captain_3d:"3D Captain",light_captain:"Light Captain",fab3d:"3D Captain"};
+    const labels={
+      ready:tx("Freigegeben","Sharing enabled"), connected:tx("Verbunden","Connected"),
+      not_installed:tx("Nicht installiert","Not installed"), not_loaded:tx("Nicht geladen","Not loaded"),
+      permission_required:tx("Freigabe erforderlich","Permission required"),
+      limited:tx("Eingeschränkt kompatibel","Partially compatible"),
+      incompatible:tx("Inkompatibel","Incompatible"), error:tx("Kommunikationsfehler","Communication error"),
+      invalid:tx("Antwort fehlt, ist veraltet oder ungültig","Missing, stale or invalid response"),
+      legacy:tx("Bisherige Kopplung verfügbar","Legacy link available"),
+      no_api:tx("Kein öffentlicher Adapter","No public adapter"),
+      version:tx("Für Raumdaten ist API 3.0 oder 3.1 erforderlich","Room data requires API 3.0 or 3.1"),
+      conflict:tx("Abweichende Zuordnung (Gerät · HA · lokal)","Different assignment (entity · HA · local)"),
+      unknown_area:tx("Bereich fehlt","Missing area"),unknown_floor:tx("Etage prüfen","Check floor"),
+      unknown_entity:tx("Entität prüfen","Check entity"),unknown_device:tx("Gerät prüfen","Check device"),
+      unavailable:tx("Nicht verfügbar","Unavailable"),
+      stale:tx("Wert älter als eine Stunde","Reading over an hour old")
+    };
+    const render=row=>{
+      const name=Object.hasOwn(names,row.plugin_id)?names[row.plugin_id]:row.plugin_id;
+      const time=row.last?new Date(row.last).toLocaleString(en?"en-GB":"de-DE"):"—";
+      const rooms=(row.rooms||[]).map(r=>{
+        const area=this._snap.areas?.find(a=>a.area_id===r.area_id);
+        const inputs=Object.entries(r.inputs||{}).map(([id,v])=>`<div>${esc(id)} · ${this._thermalValues(v)}</div>`).join("");
+        return `<div><b>${esc(area?.name||r.area_id)}</b> · ${esc(r.devices.join(", ")||"—")}</div>${inputs}`;
+      });
+      return `<div style="padding:12px 0;border-top:1px solid var(--divider-color)">
+        <b>${esc(name)}</b> · ${esc(labels[row.status]||"—")}
+        ${row.status==="not_installed"?"":`<div class="sub">Plugin ${esc(row.plugin_version||"—")} · API ${esc(row.connect_version||"—")}
+          ${row.plugin_id==="heating_captain"?"":` · ${tx("Letzter Abruf","Last read")} ${esc(time)}`}</div>`}
+        ${row.capabilities?.length?`<p>${esc(row.capabilities.join(" · "))}</p>`:""}
+        ${rooms.join("")}
+        ${(row.issues||[]).map(([key,...details])=>`<div>${esc([labels[key]||key,...details].join(" · "))}</div>`).join("")}
+      </div>`;
+    };
+    return `<section class="card" style="margin-top:16px;overflow-wrap:anywhere">
+      <h3>${tx("Partner","Partners")}</h3>${rows.map(render).join("")}</section>`;
+  }
+
+  _connectPage() {
+    const H=this.H, s=this._snap.settings, esc=H.esc, states=this._hass.states;
+    const tx=(de,en)=>H.lang()==="en"?en:de;
+    const connect=[
+      ["captain_connect","Captain Connect",tx("Raumdaten lokal freigeben. Zuordnung unter Shutter Captain → Captain Connect → Verknüpfungen.","Share room data locally. Pair devices under Shutter Captain → Captain Connect → Links.")],
+      ["connect_test",tx("Testmodus","Test mode"),tx("Connect-Eingriffe pausieren. Zeitpläne und Schutzfunktionen bleiben aktiv.","Pause Connect interventions. Schedules and protection remain active.")],
+      ["connect_v3",tx("Raumdaten für Connect 3.0 freigeben","Share rooms with Connect 3.0"),tx("Istwert, Sollwert und Heizaktivität für alle aktivierten Thermostate mit Bereich teilen.","Share current temperature, setpoint and heating activity for all enabled thermostats with an area.")],
+      ["connect_thermal",tx("Thermische Daten für Shutter 4.3","Thermal data for Shutter 4.3"),tx("Erweitertes Format mit Zeitplan, Profil, Fensterzuständen, Raumklima, Heizkreisen und Empfehlungen aktivieren.","Enable the extended format with schedule, profile, window states, room climate, circuits and recommendations.")],
+      ["connect_modes",tx("Gemeinsame Profile","Shared profiles"),tx("Anwesenheit, Komfort und Urlaub ohne Personendaten austauschen.","Exchange presence, comfort and vacation without personal identifiers.")],
+      ["connect_geometry",tx("Gebäudedaten aus 3D Captain","Building data from 3D Captain"),tx("Freigegebene Geometrie und Wärmedaten für das Raummodell lesen.","Read shared geometry and thermal properties for the room model.")],
+      ["connect_light",tx("Light Captain einbeziehen","Include Light Captain"),tx("Belegung, Gebäudemodi und Lichtenergie lesen. Nur gemessene Leistung zählt als Wärmegewinn.","Read occupancy, building modes and lighting energy. Only measured power counts as heat gain.")],
+      ["connect_solar",tx("Solare Optimierung begrenzen","Constrain solar optimisation"),tx("Vorausschauendes Heizen nur bei passender Fensterlage, offenem Rollladen und ausreichenden Lerndaten zulassen. Fehlende Daten pausieren die Absenkung.","Allow predictive heating only with matching orientation, open shutter and sufficient learning data. Missing inputs pause the setback.")],
+      ["connect_vacation",tx("Absenken, wenn du verreist bist","Lower while you are travelling"),tx("Ist in Shutter Captain „Verreist“ eingeschaltet, senkt die Heizung bei aktiver Kopplung alle anwesenheitsgesteuerten Räume ab. „Urlaub zu Hause“ senkt nicht ab.","While Travelling is on in Shutter Captain, all presence-controlled rooms are lowered when paired. Holiday at home does not lower anything.")],
+      ["connect_holiday_week",tx("Wochenendplan bei „Urlaub zu Hause“","Weekend plan for “Holiday at home”"),tx("Du hast frei und bist da: Montag bis Freitag gilt dann der Plan vom Samstag. So bleibt es auch vormittags warm. Es zählt „Urlaub zu Hause“ im Hausmodus von 3D Captain oder in Shutter Captain. Dein Zeitplan wird nicht geändert.","You are off work and at home: Monday to Friday then use the plan of Saturday, so mornings stay warm too. Holiday at home counts in the house mode of 3D Captain or in Shutter Captain. Your schedule is not changed.")],
+      ["connect_eco",tx("Gemeinsamer Energiesparmodus","Shared energy saving"),tx("Bei aktiver Kopplung früher verschatten oder Sonnenwärme nutzen, sobald die Raumtemperatur um 0,5 °C vom Soll abweicht.","When paired, shade earlier or use solar heat when room temperature differs from target by 0.5 °C.")],
+      ["connect_predict",tx("Vorausschauendes Heizen","Predictive heating"),tx("Bei erwarteter Sonne in den nächsten 90 Minuten den Sollwert um höchstens 0,5 °C senken. Erfordert die Stundenprognose in Shutter Captain.","Reduce the setpoint by up to 0.5 °C for sun expected within 90 minutes. Requires the Shutter Captain hourly forecast.")],
+      ["connect_learn",tx("Sonnenwärme je Raum lernen","Learn solar warming by room"),tx("Bei Sonne und inaktiver Heizung jeweils 30 Minuten beobachten. Die Prognose nutzt den Median ab drei Intervallen.","Observe sunny periods with idle heating for 30 minutes. Predictions use the median after three samples.")],
+      ["connect_dashboard",tx("Gemeinsames Energiedashboard","Shared energy dashboard"),tx("Heizkosten und Beschattungszeiten hier gemeinsam anzeigen. Alle Erweiterungen benötigen eine freigegebene Kopplung.","Show costs and shading here. All extensions require an enabled pairing.")]
+
+    ];
+    const [main,...options]=connect;
+    const control=item=>this._featureControl(item);
+    const connection=`<section class="card" style="margin-top:16px">${control(main)}
+      ${s.captain_connect?"":`<p class="sub">${tx("Freigabe aus. Die folgenden Funktionen pausieren. Deine Auswahl bleibt gespeichert.","Sharing is off. The following features are paused. Your selections are saved.")}</p>`}
+      ${options.map(control).join("")}</section>`;
+    const energy=this._energyNums(), price=this._ePrice();
+    const enabled=this._snap.thermostats.filter(t=>t.enabled);
+    const paired=enabled.filter(t=>t.solar);
+    const minutes=k=>paired.reduce((sum,t)=>sum+(t.solar[k]||0),0);
+    const money=price && energy && Number.isFinite(energy.today) ?
+      H.fmt(energy.today*price.value,2)+" "+esc(s.energy_currency||"€") : "—";
+    const metrics=[
+      [tx("Heizverbrauch gesamt","Heating consumption"),Number.isFinite(energy?.today)?H.fmt(energy.today,2)+" kWh":"—"],
+      [tx("Heizkosten gesamt · ca.","Heating cost · est."),money],
+      [tx("Beschattung","Shade"),minutes("shade")+" min"],
+      [tx("Sonnengewinn","Solar gain"),minutes("gain")+" min"],
+      [tx("Nachtdämmung","Night insulation"),minutes("night")+" min"]
+    ];
+    const joint=s.connect_dashboard&&s.captain_connect ? `<section class="card" style="margin-top:16px">
+      <h3>Captain Connect · ${tx("Energie heute","Energy today")}</h3>
+      ${paired.length?`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:14px">
+        ${metrics.map(([k,v])=>`<div><div class="sub">${k}</div><b style="font-size:1.25em">${v}</b></div>`).join("")}</div>
+        <p class="sub">${tx("Kosten aus Tagesverbrauch und aktuellem Preis. Zeiten je gekoppeltem Fenster addiert, keine gemessene Einsparung.","Costs use daily consumption and the current price. Minutes are added across paired windows and do not measure savings.")}</p>`:
+        tx("Keine aktive Kopplung. Bitte Zuordnung und Testmodus prüfen.","No active pairing. Check links and test mode.")}</section>`:"";
+    const solarInfo=t=>{
+      const a=t.solar;
+      if(!a)return "";
+      const lines=[];
+      if(s.connect_predict){
+        lines.push(a.low==null||a.high==null?tx("Keine nutzbare Prognose","No usable forecast"):
+          a.low+"–"+a.high+" °C · "+(a.sun_in==null?tx("Keine direkte Sonne erwartet","No direct sun expected"):tx("Sonne in ","Sun in ")+a.sun_in+" min"));
+        if(t.reason==="solar")lines.push(tx("Solarabsenkung aktiv","Solar setback active")+" · "+H.fmt(t.applied,1)+" °C");
+      }
+      if(s.connect_learn)lines.push(tx("Sonnenwärme","Solar gain")+" · "+(a.rate==null?(a.samples||0)+" / 3":H.fmt(a.rate,2)+" °C/h"));
+      if(s.connect_dashboard)lines.push(tx("Beschattung","Shade")+" · "+(a.shade==null?"—":a.shade+" min"));
+      return lines.map(line=>`<div>${esc(line)}</div>`).join("");
+    };
+    const diagnostics=enabled.map(t=>{
+      const sensors=[t.entity_id,...(t.contacts||t.windows||[])];
+      const missing=sensors.filter(id=>!states[id]||["unknown","unavailable"].includes(states[id].state));
+      const issue=missing.length?tx("Fehlt oder offline","Missing or offline")+" · "+missing.join(", "):
+        states[t.entity_id]?.attributes?.current_temperature==null?tx("Temperatur fehlt","Temperature missing"):"";
+      if(!issue&&!t.solar&&!this._snap.connections?.some(c=>c.links?.some(l=>l.thermostat===t.entity_id)))return "";
+      return `<p><b>${esc(this._name(t.entity_id))}</b> · ${this._decision(t)}<br>${esc(issue)}</p>${solarInfo(t)}`;
+    }).join("");
+    return `<section class="card" style="overflow-wrap:anywhere">${this._connectionStatus()}
+      ${diagnostics}</section>${this._connectDeviations()}${this._houseFollow()}${this._connectNetwork()}${this._thermalRooms()}${joint}${connection}`;
+  }
+
+  _analysis() {
+    const H=this.H, s=this._snap.settings, esc=H.esc, states=this._hass.states;
+    const features=[
+      ["adaptive_preheat","Lernendes Vorheizen","Nach drei gemessenen Heizintervallen bis zu 90 Minuten früher starten."],
+      ["detect_airing","Lüften erkennen","Ohne Fensterkontakt gilt bei 1,5 °C Abfall in fünf Minuten die Fensteraktion für zehn Minuten."],
+    ];
+    const controls=features.map(item=>this._featureControl(item)).join("");
+    const groups=new Map();
+    for(const t of this._snap.thermostats.filter(t=>t.enabled)){
+      const key=t.area_id||t.entity_id;
+      if(!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(t);
+    }
+    const energy=this._energyNums(), price=this._ePrice();
+    const load=ts=>ts.reduce((n,t)=>n+(t.insight?.load||0),0);
+    const total=load([...groups.values()].flat());
+    const issues={offline:"Nicht erreichbar",missing:"Temperatur fehlt",stalled:"Seit einer Stunde kaum Erwärmung",valve:"Heizung aktiv bei geschlossenem Ventil"};
+    const cards=[...groups].map(([key,ts])=>{
+      const area=ts[0].area_id;
+      const humidity=this._roomSensors(area||"_none",ts,"humidity").map(id=>states[id]?.state)
+        .concat(ts.map(t=>states[t.entity_id]?.attributes.current_humidity)).map(Number).find(x=>x>0&&x<=100);
+      const cost=total && load(ts) && price && energy?.today>0 ? energy.today*price.value*load(ts)/total : null;
+      const climate=humidity ? humidity+" % · "+(humidity<40?"Trocken":humidity>60?"Feucht":"Im Bereich 40–60 %") : "Keine Feuchtemessung";
+      const mould=mouldInfo(H,this._snap.rooms?.[area]?.mould);
+      return `<article class="card" style="min-width:0;overflow-wrap:anywhere">
+        <h3 data-notr>${esc(area?this._areaName(area):this._name(key))}</h3>
+        <div>${climate}</div>${mould?`<div data-notr style="color:${mould.color}">${esc(H.t("Schimmel"))}: ${esc(this._snap.rooms[area].mould.settled?mould.label:H.t("Misst noch"))}</div>`:""}
+        ${ts.map(t=>{
+          const i=t.insight||{}, p=i.points||[], vs=p.map(x=>x[1]);
+          const time=x=>new Date(x[0]*60000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+          const heating=states[t.entity_id]?.attributes.hvac_action==="heating";
+          const fmt=x=>x==null?"—":H.fmt(x,1)+"°";
+          const eta=heating && i.eta>0 && !i.issue && !i.drop ? " · ca. "+i.eta+" min bis Soll" : "";
+          return `<h4 data-notr>${esc(this._name(t.entity_id))}</h4>
+            <strong style="font-size:22px">${fmt(i.temp)} → ${fmt(i.target)}</strong>${eta}
+            ${p.length>1?`<div style="height:54px;margin:12px 0">${H.spark(p,"var(--primary-color)",280,54)}</div>
+            <small>${time(p[0])} – ${time(p.at(-1))} · ${fmt(Math.min(...vs))} – ${fmt(Math.max(...vs))}</small>`:"<p>Verlauf wird aufgezeichnet …</p>"}
+            <p>${issues[i.issue]||"Keine Auffälligkeit"}${i.valve!=null?" · Ventil "+i.valve+" %":""}
+            ${i.drop?" · Schneller Temperaturabfall":""}
+            </p>
+            <div>${this._decision(t)}</div><div>Heizintervalle · ${i.samples||0} ${i.samples>=3?"✓":"/ 3"}</div>`;
+        }).join("")}
+        <p><b>Kostenanteil heute</b> ${cost==null?"—":"≈ "+H.fmt(cost,2)+" "+esc(s.energy_currency||"€")}</p></article>`;
+    });
+    return `<section class="card">${controls}</section>
+      <p>Schätzung aus Tagesverbrauch und aktuellem Preis, verteilt nach Ventilöffnung oder Heizdauer seit Messbeginn. Raumzähler findest du unter Energie & Statistik.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:16px">${cards.join("")||"Keine aktiven Thermostate"}</div>`;
+  }
+
+  _thermalBalance() {
+    const H=this.H, s=this._snap.settings;
+    const value=id=>id?H.entityValue(this._hass,id)?.num:null;
+    const rows=[{name:"Anlage",supply:s.flow_supply_entity,return:s.flow_return_entity},...this._circuitRows()];
+    return rows.map(c=>{
+      const a=value(c.supply), b=value(c.return);
+      if(a==null||b==null)return "";
+      return `<div style="margin:14px 0"><b data-notr>${H.esc(c.name)}</b>
+        <div style="display:flex;align-items:center;gap:12px;margin:6px 0">
+        ${H.fmt(a,1)}° <i style="flex:1;height:6px;border-radius:4px;background:linear-gradient(to right,${a>=b?"#ef7941,#55aafa":"#55aafa,#ef7941"})"></i>
+        ${H.fmt(b,1)}° <b>Δ ${H.fmt(Math.abs(a-b),1)} K</b></div></div>`;
+    }).join("");
+  }
+
   _energyNums() {
     const s = this._snap.settings;
     const et = s.flow_energy_type || "power";
@@ -832,7 +1287,7 @@ class HeatingCaptainPanel extends HTMLElement {
     if (!series.length) return `<div class="msg">Keine Werte ausgewählt.</div>`;
     const w = this.clientWidth || 1400;
     const side = this._homeWidgets().some((x) => x.area === "side");
-    const main = Math.min(1800, w - (w > 1100 ? 248 : 0)) - 48 - (w > 1500 && side ? 316 : 0);
+    const main = Math.min(1800, w - (w > 1100 ? ({ min: 68, off: 0 }[this._menu] ?? 248) : 0)) - 48 - (w > 1500 && side ? 316 : 0);
     const frac = w > 1250 ? (wg.size || 3) / 3 : w > 760 && (wg.size || 3) === 1 ? 0.5 : 1;
     const legend = main * frac > 640;
     const width = Math.max(280, Math.round(main * frac - 40 - (legend ? 150 : 0)));
@@ -930,6 +1385,7 @@ class HeatingCaptainPanel extends HTMLElement {
           <div class="legend"><span><i style="background:${cool ? "#3b82f6" : "#ef4444"}"></i>Vorlauf</span><span><i style="background:${cool ? "#06b6d4" : "#3b82f6"}"></i>Rücklauf</span><span><i class="off"></i>kein Durchfluss</span></div>
         </div>
         ${H.flowStats(snap, this._hass)}
+        ${this._thermalBalance()}
         ${H.flowSvg(snap, this._hass, { perRow: Math.max(2, Math.min(6, Math.floor(((this.clientWidth || 1200) - 300) / 175))) })}
       </div>
       ${this._plant()}
@@ -1028,7 +1484,8 @@ class HeatingCaptainPanel extends HTMLElement {
         ${n ? `<span class="badge ${manual ? "manual" : ""}">${manual ? "Manuell" : "Auto"}</span><span class="count">${n}</span>` : `<span class="count dim">–</span>`}
       </button>`;
     }).join("");
-    return `<div class="split"><div class="card roomlist">${items}</div><div class="detail">${this._roomDetail()}</div></div>`;
+    const create = canManageRooms(this) ? `<button class="btn primary" data-ha-room="" data-notr>+ ${H.lang()==="de"?"Raum hinzufügen":"Add room"}</button>` : "";
+    return `<div class="split"><div class="card roomlist">${create}${items}</div><div class="detail">${this._roomDetail()}</div></div>`;
   }
 
   _roomDetail() {
@@ -1091,9 +1548,13 @@ class HeatingCaptainPanel extends HTMLElement {
           ${t.mode === "auto" && t.next ? `<span>${H.esc(H.nextText(t.next))}</span>` : ""}
         </div>
         ${H.stripSvg(week, H.dayKey())}
+        <div class="row wrap gap small" data-notr>
+          <span>Home Assistant · ${H.esc(t.ha_area_id?this._areaName(t.ha_area_id):(H.lang()==="de"?"Ohne Raum":"Unassigned"))}</span>
+          ${canManageRooms(this)&&this._hass.entities?.[t.entity_id]?`<button class="btn" data-ha-room="${H.esc(t.entity_id)}">${H.lang()==="de"?"Raum zuordnen":"Assign room"}</button>`:""}
+        </div>
         <div class="row wrap gap small">
           <label class="check"><input type="checkbox" data-enable="${H.esc(t.entity_id)}" ${t.enabled ? "checked" : ""}> Von Heating Captain steuern</label>
-          <label class="field inline">Raum <select data-assign="${H.esc(t.entity_id)}">${areaOpts}</select></label>
+          <label class="field inline"><span data-notr>${H.lang()==="de"?"Nur Heating Captain":"Heating Captain only"}</span> <select data-assign="${H.esc(t.entity_id)}">${areaOpts}</select></label>
           <label class="field inline" title="Wird zur Plantemperatur addiert, bevor sie ans Thermostat geht. Beispiel: −1 °C, wenn das Thermostat zu warm misst.">Offset
             <select data-offset="${H.esc(t.entity_id)}">${Array.from({ length: 21 }, (_, i) => (i - 10) / 2).map((v) => `<option value="${v}" ${Number(t.offset || 0) === v ? "selected" : ""}>${v > 0 ? "+" : ""}${H.fmt(v)} °C</option>`).join("")}</select></label>
           <span class="grow"></span>
@@ -1110,7 +1571,7 @@ class HeatingCaptainPanel extends HTMLElement {
 
   _chartWidth() {
     const w = this.clientWidth || 1200;
-    const content = Math.min(1800, w - (w > 1100 ? 248 : 0)) - 48;
+    const content = Math.min(1800, w - (w > 1100 ? ({ min: 68, off: 0 }[this._menu] ?? 248) : 0)) - 48;
     const split = this._tab === "rooms" && w > 860 ? 274 : 0;
     return Math.max(320, Math.round(content - split - 44));
   }
@@ -1241,10 +1702,12 @@ class HeatingCaptainPanel extends HTMLElement {
     const valve = valves.length ? H.avg(valves.map((d) => d.level)) : null;
     const win = therms.find((t) => t.window_state === "open") ? "offen" : therms.some((t) => t.windows.length) ? "zu" : null;
     const t0 = therms[0];
+    const mould = mouldInfo(H, room?.mould);
     const kpis = [
       this._kpi("mdi:thermometer", H.color(cur), "Ist", H.fmt(cur), "°C"),
       this._kpi("mdi:target", "#8b5cf6", "Soll", H.fmt(soll), "°C"),
       hum != null ? this._kpi("mdi:water-percent", "#0ea5e9", "Luftfeuchte", H.fmt(hum, 0), "%") : "",
+      mould && room.mould.settled ? this._kpi("mdi:shield-home-outline", mould.color, "Schimmel", `<span data-notr>${H.esc(mould.label)}</span>`, "") : "",
       co2 != null ? this._kpi("mdi:molecule-co2", co2 > 1400 ? "#ef4444" : co2 > 1000 ? "#f59e0b" : "#22c55e", "CO₂", H.fmt(co2, 0), "ppm") : "",
       this._kpi(state.icon, state.color, "Heizstatus", `<span>${H.esc(state.text)}</span>`, ""),
       valve != null ? this._kpi("mdi:valve", "#14b8a6", "Ventil", H.fmt(valve, 0), "%") : "",
@@ -1524,6 +1987,8 @@ class HeatingCaptainPanel extends HTMLElement {
           ${sel(i, "supply", sensor, isTemp, "Vorlauf")}
           ${sel(i, "return", sensor, isTemp, "Rücklauf")}
           ${sel(i, "valve", valveOk, valveHint, "Ventil / Stellantrieb")}
+          ${sel(i, "power", sensor, st=>st.attributes?.device_class==="power", H.lang()==="en"?"Thermal power":"Heizleistung")}
+          ${sel(i, "energy", sensor, st=>st.attributes?.device_class==="energy", H.lang()==="en"?"Energy consumption":"Energieverbrauch")}
           ${c.type === "radiator" ? sel(i, "radiator_temp", sensor, isTemp, "Heizkörpertemperatur") : ""}
         </div>
       </div>`).join("");
@@ -1674,7 +2139,7 @@ class HeatingCaptainPanel extends HTMLElement {
         };
         const gens = meters.filter((m) => m.role === "gen" && get(m));
         const genRows = gens.length ? [c && { name: cons.name, v: c.total, color: "#0ea5e9" }, ...gens.map((m) => ({ name: m.name, v: get(m).total, color: "#f59e0b" }))].filter(Boolean) : [];
-        const roomRows = meters.filter((m) => m.role === "room" && get(m)).map((m) => ({ name: `${m.name} · ${this._areaName(m.area_id)}`, v: get(m).total, color: "#22c55e" }));
+        const roomRows = meters.filter((m) => m.role === "room" && get(m)).map((m) => ({ name: `${m.name} · ${this._areaName(m.area_id)}${price ? " · ≈ "+H.fmt(get(m).total*price.value,2)+" "+(s.energy_currency||"€") : ""}`, v: get(m).total, color: "#22c55e" }));
         body = `
           ${kp.length ? `<div class="hc-kpis">${kp.join("")}</div>` : ""}
           <div class="sub eperiod">${H.esc(R.label)}${R.partial ? ` · <span>bis jetzt</span>` : ""}</div>
@@ -2061,6 +2526,7 @@ class HeatingCaptainPanel extends HTMLElement {
       room_above: ["Raumtemperatur überschritten", "mdi:thermometer-high", [["area_id", "area", "Raum"], ["temp", "temp", "Grenzwert (°C)"]]],
       entity_state: ["Entität wechselt den Zustand", "mdi:toggle-switch-outline", [["entity", "entity", "Entität"], ["state", "text", "Zustand"]]],
       sensor_offline: ["Sensor offline", "mdi:access-point-network-off", [["entity", "entity", "Sensor"], ["minutes", "minutes", "seit Minuten"]]],
+      room_activity: ["Raumaktivität aus Light Captain", "mdi:sofa-outline", [["area_id", "area_any", "Raum"], ["activity", "activity", "Aktivität"]]],
     };
     const C = {
       time_between: ["Uhrzeit zwischen", [["from", "time", "von"], ["to", "time", "bis"]]],
@@ -2069,6 +2535,7 @@ class HeatingCaptainPanel extends HTMLElement {
       outdoor_below: ["Außentemperatur unter", [["temp", "temp", "°C"]]],
       outdoor_above: ["Außentemperatur über", [["temp", "temp", "°C"]]],
       entity_state: ["Entität hat Zustand", [["entity", "entity", "Entität"], ["state", "text", "Zustand"]]],
+      room_activity: ["Raumaktivität aus Light Captain", [["area_id", "area_any", "Raum"], ["activity", "activity", "Aktivität"]]],
     };
     const A = {
       override: ["Vorgabe für alle Räume", [["preset", "preset", "Vorgabe"], ["minutes", "minutes0", "Dauer (min, 0 = bis auf Weiteres)"]]],
@@ -2094,6 +2561,7 @@ class HeatingCaptainPanel extends HTMLElement {
       season: [["heat", "Heizen"], ["cool", "Kühlen"], ["auto", "Automatisch"]],
       level: [["info", "Hinweis"], ["warn", "Warnung"], ["error", "Fehler"]],
       presence: [["away", "Niemand zu Hause"], ["home", "Jemand zu Hause"]],
+      activity: ACTIVITY.map(([k, ...l]) => [k, l[Math.max(0, ["de", "en", "fr"].indexOf(H.lang()))]]),
     }[kind];
   }
 
@@ -2129,8 +2597,9 @@ class HeatingCaptainPanel extends HTMLElement {
       outdoor_above: () => `> ${H.fmt(t.temp)} °C`, outdoor_below: () => `< ${H.fmt(t.temp)} °C`,
       room_below: () => `${area(t.area_id)} < ${H.fmt(t.temp)} °C`, room_above: () => `${area(t.area_id)} > ${H.fmt(t.temp)} °C`,
       entity_state: () => `${this._name(t.entity)} = ${t.state}`, sensor_offline: () => this._name(t.entity),
+      room_activity: () => `${area(t.area_id)}: ${H.t(opt("activity", t.activity))}`,
     }[t.type];
-    const conds = (r.conditions || []).map((c) => H.t(C[c.type]?.[0] || c.type) + ({ time_between: ` ${c.from}–${c.to}`, weekdays: ` ${(c.days || []).map((d) => H.DAY_LABELS[d]).join(", ")}`, presence: `: ${H.t(opt("presence", c.state))}`, outdoor_below: ` ${H.fmt(c.temp)} °C`, outdoor_above: ` ${H.fmt(c.temp)} °C`, entity_state: ` ${this._name(c.entity)} = ${c.state}` }[c.type] || ""));
+    const conds = (r.conditions || []).map((c) => H.t(C[c.type]?.[0] || c.type) + ({ time_between: ` ${c.from}–${c.to}`, weekdays: ` ${(c.days || []).map((d) => H.DAY_LABELS[d]).join(", ")}`, presence: `: ${H.t(opt("presence", c.state))}`, outdoor_below: ` ${H.fmt(c.temp)} °C`, outdoor_above: ` ${H.fmt(c.temp)} °C`, entity_state: ` ${this._name(c.entity)} = ${c.state}`, room_activity: ` (${area(c.area_id)}: ${H.t(opt("activity", c.activity))})` }[c.type] || ""));
     const acts = (r.actions || []).map((a) => {
       const d = {
         override: () => H.t(opt("preset", a.preset)) + (a.minutes ? ` · ${a.minutes} min` : ""),
@@ -2152,6 +2621,7 @@ class HeatingCaptainPanel extends HTMLElement {
       ["22:00 → Nacht", { name: "22:00 → Nacht", trigger: { type: "time", at: "22:00", days: [] }, actions: [{ type: "override", preset: "nacht", minutes: 480 }] }],
       ["Temperatur unterschritten → Komfort", { name: "Zu kalt → Komfort", trigger: { type: "room_below", area_id: this._snap.areas[0]?.area_id || "", temp: 18 }, actions: [{ type: "room_boost", area_id: this._snap.areas[0]?.area_id || "", minutes: 60, temp: this._presets().komfort }] }],
       ["Urlaub beginnt → Urlaubsprofil", { name: "Urlaub beginnt", trigger: { type: "entity_state", entity: "", state: "on" }, actions: [{ type: "set_profile", profile: prof }] }],
+      ["Fernsehen → Komfort", { name: "Fernsehen → Komfort", trigger: { type: "room_activity", area_id: this._snap.areas[0]?.area_id || "", activity: "tv" }, actions: [{ type: "room_boost", area_id: this._snap.areas[0]?.area_id || "", minutes: 120, temp: this._presets().komfort }] }],
       ["Sensor offline → Warnung", { name: "Sensor offline", trigger: { type: "sensor_offline", entity: "", minutes: 10 }, actions: [{ type: "notify", level: "warn", text: "Ein Sensor ist offline" }] }],
     ];
   }
@@ -2253,8 +2723,9 @@ class HeatingCaptainPanel extends HTMLElement {
     if (!ov) return "";
     const name = (this._ruleOpts("preset").find(([k]) => k === ov.preset) || [ov.preset, ov.preset])[1];
     const until = ov.until ? ` · ${H.t("bis {t}", { t: new Date(ov.until).toLocaleString(H.lang() === "en" ? "en-GB" : H.lang() === "fr" ? "fr-FR" : "de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" }) })}` : "";
+    const mode = ov.source === "Hausmodus" ? H.t("durch den Hausmodus") : "";
     const rule = ov.source?.startsWith("rule:") ? (this._snap.rules || []).find((r) => `rule:${r.id}` === ov.source)?.name : null;
-    return `<div class="card ovbanner"><ha-icon icon="mdi:leaf"></ha-icon><span class="grow"><b>${H.t("Vorgabe für alle Räume")}: ${H.esc(H.t(name))}</b><span class="sub" data-notr>${rule ? H.esc(H.t("durch Regel „{n}“", { n: rule })) : ""}${until}</span></span><button class="btn" data-ov-clear>Aufheben</button></div>`;
+    return `<div class="card ovbanner"><ha-icon icon="mdi:leaf"></ha-icon><span class="grow"><b>${H.t("Vorgabe für alle Räume")}: ${H.esc(H.t(name))}</b><span class="sub" data-notr>${rule ? H.esc(H.t("durch Regel „{n}“", { n: rule })) : mode}${until}</span></span><button class="btn" data-ov-clear>Aufheben</button></div>`;
   }
 
   _bindAutomations(root) {
@@ -2296,7 +2767,7 @@ class HeatingCaptainPanel extends HTMLElement {
       setPath(path, days.length === 7 ? [] : days);
       el.closest(".day")?.classList.toggle("on", el.checked);
     }));
-    const defaults = (kind) => ({ time: "06:00", temp: 18, minutes: 60, minutes0: 0, area: snap.areas[0]?.area_id || "", area_any: "", entity: "", text: "on", days: [], preset: "eco", profile: snap.profiles[0]?.id, gmode: "auto", rmode: "auto", season: "heat", level: "warn", presence: "away", temp_opt: null })[kind];
+    const defaults = (kind) => ({ time: "06:00", temp: 18, minutes: 60, minutes0: 0, area: snap.areas[0]?.area_id || "", area_any: "", entity: "", text: "on", days: [], preset: "eco", profile: snap.profiles[0]?.id, gmode: "auto", rmode: "auto", season: "heat", level: "warn", presence: "away", activity: "tv", temp_opt: null })[kind];
     const fill = (obj, defs) => { for (const [k, kind] of defs) if (obj[k] === undefined) obj[k] = defaults(kind); return obj; };
     root.querySelector("[data-rtrig]")?.addEventListener("change", (ev) => { r.trigger = fill({ type: ev.target.value }, T[ev.target.value][2]); this._render(); });
     root.querySelectorAll("[data-radd]").forEach((s) => (s.onchange = () => {
@@ -2356,6 +2827,9 @@ class HeatingCaptainPanel extends HTMLElement {
       if (!x || ["unavailable", "unknown"].includes(x.state)) out.push({ level: "warn", icon: "mdi:access-point-network-off", text: H.t("Sensor offline: {n}", { n: x?.attributes?.friendly_name || s[k] }) });
     }
     for (const [key, r] of Object.entries(snap.rooms)) {
+      const mould = mouldInfo(H, r.mould);
+      if (mould?.warn) out.push({ level: r.mould.level === "high" ? "warn" : "info", icon: "mdi:water-alert-outline", room: key,
+        text: `${H.t(r.mould.level === "high" ? "Schimmelgefahr in {n}" : "Erhöhte Feuchte in {n}", { n: this._areaName(key) })}. ${mould.tips.join(" ")}` });
       if (r.boost) out.push({ level: "info", icon: "mdi:rocket-launch", text: H.t("Boost aktiv: {n}", { n: this._areaName(key) }), room: key });
       if (r.off) out.push({ level: "info", icon: "mdi:power", text: H.t("Raum ausgeschaltet: {n}", { n: this._areaName(key) }), room: key });
     }
@@ -2912,12 +3386,15 @@ class HeatingCaptainPanel extends HTMLElement {
       ["windows", "mdi:window-open-variant", "Fenster & Türen"],
       ["presence", "mdi:home-account", "Anwesenheit"],
       ["flow", "mdi:water-boiler", "Heizungsanlage"],
+      ["care", "mdi:shield-check-outline", "Schutz & Sicherung"],
       ["structure", "mdi:home-group", "Bereiche & Etagen"],
+      ["automations", "mdi:robot-outline", "Automatisierungen"],
+      ["connect", "mdi:link-variant", "Captain Connect"],
       ["dashboard", "mdi:view-dashboard-edit-outline", "Dashboard"],
       ["users", "mdi:account-key-outline", "Benutzer & Benachrichtigungen"],
     ];
-    const cur = this._stab || "general";
-    const body = { general: () => this._settingsGeneral(), climate: () => this._settingsClimate(), windows: () => this._settingsWindows(), presence: () => this._settingsPresence(), flow: () => this._settingsFlow(), structure: () => this._structure(), dashboard: () => this._dashboard(), users: () => this._settingsUsers() }[cur]();
+    const cur = SETTINGS_PAGES.includes(this._tab) ? this._tab : this._stab || "general";
+    const body = { automations: () => this._automations(), connect: () => this._connectPage(), general: () => this._settingsGeneral(), climate: () => this._settingsClimate(), windows: () => this._settingsWindows(), presence: () => this._settingsPresence(), flow: () => this._settingsFlow(), care: () => carePage(this), structure: () => this._structure(), dashboard: () => this._dashboard(), users: () => this._settingsUsers() }[cur]();
     return `<div class="hc-chips subnav">${sub.map(([id, icon, label]) => `<button class="hc-chip ${cur === id ? "on" : ""}" data-stab="${id}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`).join("")}</div>${body}`;
   }
 
@@ -3161,6 +3638,7 @@ class HeatingCaptainPanel extends HTMLElement {
     const lang = s.language || "auto";
     const theme = s.theme || "anthracite";
     return `
+      ${this._role()==="admin" ? '<div data-setup-guide data-notr style="margin-bottom:16px"></div>' : ""}
       <div class="card">
         <div class="h1">Sprache</div>
         <div class="sub">Gilt für die Heating-Captain-Seite und die Dashboard-Karte. „Automatisch“ übernimmt die Sprache, die in Home Assistant eingestellt ist.</div>
@@ -3211,6 +3689,22 @@ class HeatingCaptainPanel extends HTMLElement {
     const root = this.shadowRoot;
     const H = this.H;
     const D = H.DOMAIN;
+    root.querySelectorAll("[data-intel]").forEach(el => el.onchange=async()=>{
+      el.disabled=true;
+      if(!await this._ws({type:`${D}/save_settings`,settings:{[el.dataset.intel]:el.checked}},H.t("Gespeichert"))) el.checked=!el.checked;
+      el.disabled=false;
+    });
+    root.querySelectorAll("[data-cc-signature]").forEach(el => el.onclick=async()=>{
+      el.disabled=true;
+      if(!await this._ws({type:`${D}/connect_accept`,signature:el.dataset.ccSignature,accepted:el.dataset.ccAccept==="true"},H.t("Gespeichert"))) el.disabled=false;
+    });
+    root.querySelectorAll("[data-follow-on],[data-follow]").forEach(el => el.addEventListener("change",()=>(this._formDirty=true)));
+    root.querySelector("[data-follow-save]")?.addEventListener("click",async ev=>{
+      const el=ev.currentTarget;
+      el.disabled=true;
+      if(await this._ws({type:`${D}/connect_follow`,...followValues(root.querySelector(".cc-follow"))},H.t("Gespeichert"))){this._formDirty=false;this._render();}
+      else el.disabled=false;
+    });
     root.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => {
       this._tab = b.dataset.tab; this._formDirty = false; this._render();
       this.shadowRoot.querySelector(".nav .tab.on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -3368,6 +3862,7 @@ class HeatingCaptainPanel extends HTMLElement {
       try { await navigator.clipboard.writeText(text); this._toast(this.H.t("YAML kopiert")); } catch (_) { this._toast(this.H.t("Kopieren nicht möglich – bitte markieren und kopieren.")); }
     }));
 
+    root.querySelectorAll("[data-ha-room]").forEach(b=>b.onclick=()=>editRoom(this,b.dataset.haRoom||null));
     root.querySelectorAll("[data-room-select]").forEach((b) => (b.onclick = () => { this._room = b.dataset.roomSelect; this._render(); }));
     root.querySelectorAll("[data-room-profile]").forEach((s) => (s.onchange = () => {
       const key = s.dataset.roomProfile;
@@ -3473,9 +3968,10 @@ class HeatingCaptainPanel extends HTMLElement {
     });
 
     // settings
-    root.querySelectorAll("[data-stab]").forEach((b) => (b.onclick = () => { this._stab = b.dataset.stab; this._formDirty = false; this._render(); }));
+    root.querySelectorAll("[data-stab]").forEach((b) => (b.onclick = () => { const id = b.dataset.stab; if (SETTINGS_PAGES.includes(id)) this._tab = id; else { this._tab = "settings"; this._stab = id; } this._formDirty = false; this._render(); }));
     root.querySelectorAll("[data-set-save]").forEach((btn) => (btn.onclick = () => {
       const card = btn.closest(".card");
+      if (card.hasAttribute("data-validate") && ![...card.querySelectorAll("input")].every((i) => i.reportValidity())) return;
       const settings = {};
       card.querySelectorAll("[data-set]").forEach((c) => (settings[c.dataset.set] = c.checked));
       card.querySelectorAll("[data-set-num]").forEach((c) => { if (!c.disabled && c.value !== "") settings[c.dataset.setNum] = Number(c.value); });
@@ -3499,6 +3995,7 @@ class HeatingCaptainPanel extends HTMLElement {
       if (r.dataset.setRadio === "window_action") { const t = root.querySelector('[data-set-num="window_temp"]'); if (t) t.disabled = r.value !== "lower"; }
     }));
     root.querySelectorAll("[data-set-list]").forEach((c) => (c.onchange = () => c.closest(".person")?.classList.toggle("on", c.checked)));
+    bindCare(this, root);
     const therm = (id) => this._snap.thermostats.find((t) => t.entity_id === id);
     root.querySelectorAll("[data-therm-cooling]").forEach((c) => (c.onchange = () => this._ws({ type: `${D}/save_thermostat`, entity_id: c.dataset.thermCooling, cooling: c.checked }, this.H.t("Gespeichert"))));
     root.querySelectorAll("[data-therm-cooltemp]").forEach((c) => (c.onchange = () => this._ws({ type: `${D}/save_thermostat`, entity_id: c.dataset.thermCooltemp, cool_temp: c.value === "" ? null : Number(c.value) }, this.H.t("Gespeichert"))));
@@ -3578,7 +4075,8 @@ const PANEL_CSS = `
   .preview-box { border: 2px dashed var(--divider-color); border-radius: 18px; padding: 12px; margin-top: 8px; }
   ha-icon.inl { --mdc-icon-size: 16px; vertical-align: -3px; }
   details summary { cursor: pointer; }
-  :host { display: block; height: 100%; background: var(--primary-background-color); color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, "Segoe UI", sans-serif); --side-w: 248px; }
+  /* Home Assistant gives custom panels no height, so 100% would shrink short pages to their content. */
+  :host { display: block; height: 100vh; height: 100dvh; background: var(--primary-background-color); color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, "Segoe UI", sans-serif); --side-w: 248px; }
   .layout { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); height: 100%; }
 
   /* sidebar */
@@ -3603,6 +4101,12 @@ const PANEL_CSS = `
   .sidestat .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px color-mix(in srgb, #22c55e 25%, transparent); flex: none; }
   .sidestat.warn .dot { background: #f59e0b; box-shadow: 0 0 0 3px color-mix(in srgb, #f59e0b 25%, transparent); }
   [data-refresh].spin ha-icon { animation: hc-spin .8s linear infinite; }
+
+  .navtoggle, .navhide { position: absolute; right: 6px; top: 6px; width: 40px; height: 40px; display: grid; place-items: center; }
+  .navtoggle { right: 46px; }
+  .navshow { display: none; width: 40px; height: 40px; flex: none; place-items: center; align-self: flex-start; position: relative; z-index: 1; }
+  .navoff .navshow { display: grid; }
+  .navoff .side { display: none; }
 
   /* content + header */
   .content { padding: 18px 24px 24px; width: 100%; box-sizing: border-box; height: 100%; overflow-y: auto; }
@@ -3636,8 +4140,27 @@ const PANEL_CSS = `
   .wx .ws { font-size: 13px; color: var(--secondary-text-color); white-space: nowrap; }
   .vsep { width: 1px; height: 40px; background: var(--divider-color); }
 
+  /* menu reduced to icons */
+  @media (min-width: 1101px) {
+    .layout { transition: grid-template-columns .18s ease; }
+    .layout.navmin { --side-w: 68px; }
+    .navmin .brand { padding: 10px 4px 8px; }
+    .navmin .brand ha-menu-button, .navmin :is(.navtoggle, .navhide) { position: static; }
+    .navmin :is(.navtoggle, .navhide) { order: -1; }
+    .navmin .brand { gap: 2px; }
+    .navmin .logo { margin-top: 6px; }
+    .navmin .logo { width: 44px; height: 44px; border-radius: 13px; }
+    .navmin .logo svg { width: 35px; height: 35px; }
+    .navmin :is(.appname, .version, .nav .tab span, .sidestat b, .ssrow.lu > span) { display: none; }
+    .navmin .nav .tab { justify-content: center; padding: 12px 0; }
+    .navmin .navbadge { position: absolute; top: 2px; right: 1px; font-size: 10px; padding: 1px 5px; }
+    .navmin .sidestat { margin: 8px 8px 12px; padding: 12px 4px 6px; align-items: center; }
+  }
+  @media (prefers-reduced-motion: reduce) { .layout { transition: none; } }
+
+  .layout.navoff { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   @media (max-width: 1100px) {
-    .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .layout:not(.navoff) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
     .side { border-right: 0; border-bottom: 1px solid var(--divider-color, #e0e0e0); flex-direction: row; align-items: center; min-width: 0; }
     .brand { flex-direction: row; padding: 6px 4px 6px 8px; gap: 8px; }
     .brand ha-menu-button { position: static; }
@@ -3648,6 +4171,9 @@ const PANEL_CSS = `
     .version, .sidestat { display: none; }
     .nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 6px 8px; scrollbar-width: thin; }
     .nav .tab { flex: none; padding: 8px 12px; gap: 8px; white-space: nowrap; }
+    .navtoggle, .navhide { position: static; flex: none; }
+    .brand { gap: 4px; }
+    .navmin .nav .tab:not(.on) span { display: none; }
     .house { left: 34%; right: 260px; height: 140px; }
     .top.hero h1 { font-size: 36px; }
   }
@@ -3662,6 +4188,7 @@ const PANEL_CSS = `
   @media (max-width: 600px) { .content { padding: 10px; } .appname { display: none; } .nav .tab { padding: 8px 10px; font-size: 13px; } .wx .wt { font-size: 16px; } .wx ha-icon { --mdc-icon-size: 26px; } }
 
   /* dashboard */
+  captain-house-v1 { margin-bottom: 16px; --ch-line: var(--hc-line); --ch-radius: var(--hc-radius); }
   .dash { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
   .dmain { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dmain > .card, .dmain > .hint, .dmain > .hc-strip-card { margin: 0; }
@@ -3788,15 +4315,15 @@ const PANEL_CSS = `
   :host(:not([data-hc-theme="anthracite"])) .ithumb .house { display: block; }
   :host(:not([data-hc-theme="anthracite"])) .top.hero { min-height: 90px; }
   /* Anthrazit: surfaces, glow, sidebar */
-  :host([data-hc-theme="anthracite"]) { accent-color: #c3c8cf; background: radial-gradient(1200px 600px at 70% -10%, #23272d 0%, transparent 60%), #141619; }
+  :host([data-hc-theme="anthracite"]) { accent-color: #ffb53e; background: radial-gradient(1200px 600px at 70% -10%, #23272d 0%, transparent 60%), #141619; }
   :host([data-hc-theme="anthracite"]) .side { background: linear-gradient(180deg, #1a1d21, #15171a); border-right-color: rgba(255,255,255,.05); }
   :host([data-hc-theme="anthracite"]) .logo { background: transparent; box-shadow: none; }
   :host([data-hc-theme="anthracite"]) .nav .tab { color: #c9cdd3; }
   :host([data-hc-theme="anthracite"]) .nav .tab ha-icon { color: #8d949d; }
   :host([data-hc-theme="anthracite"]) .nav .tab:hover { background: rgba(255,255,255,.04); }
-  :host([data-hc-theme="anthracite"]) .nav .tab.on { background: linear-gradient(90deg, #3a3f47 0%, #2b2f35 100%); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 6px 18px rgba(0,0,0,.35); }
-  :host([data-hc-theme="anthracite"]) .nav .tab.on ha-icon { color: #ff8a3d; }
-  :host([data-hc-theme="anthracite"]) .nav .tab.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: #ff8a3d; box-shadow: 0 0 10px #ff8a3d; }
+  :host([data-hc-theme="anthracite"]) .nav .tab.on { background: linear-gradient(90deg, #503b1e 0%, #332b20 100%); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 6px 18px rgba(0,0,0,.35); }
+  :host([data-hc-theme="anthracite"]) .nav .tab.on ha-icon { color: #ffb53e; }
+  :host([data-hc-theme="anthracite"]) .nav .tab.on::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: #ffb53e; box-shadow: 0 0 10px #ffb53e; }
   :host([data-hc-theme="anthracite"]) .version { background: rgba(255,255,255,.06); }
   :host([data-hc-theme="anthracite"]) .sidestat { background: #202328; border: 1px solid rgba(255,255,255,.06); }
   :host([data-hc-theme="anthracite"]) .card, :host([data-hc-theme="anthracite"]) .kt { background: linear-gradient(180deg, #212429, #1c1f23); border: 1px solid rgba(255,255,255,.06); box-shadow: 0 10px 30px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.035); }
@@ -3809,20 +4336,20 @@ const PANEL_CSS = `
   :host([data-hc-theme="anthracite"]) input[type=text], :host([data-hc-theme="anthracite"]) input[type=number], :host([data-hc-theme="anthracite"]) input[type=time], :host([data-hc-theme="anthracite"]) select { background: #17191c; border-color: rgba(255,255,255,.1); }
   :host([data-hc-theme="anthracite"]) .btn { background: #2a2e34; border-color: rgba(255,255,255,.1); }
   :host([data-hc-theme="anthracite"]) .btn:hover { background: #33383f; }
-  :host([data-hc-theme="anthracite"]) .btn.primary { background: linear-gradient(180deg, #e6e9ed, #c3c8cf); border-color: #c3c8cf; color: #16181b; }
-  :host([data-hc-theme="anthracite"]) .hc-toggle input:checked + span { background: #c3c8cf; }
+  :host([data-hc-theme="anthracite"]) .btn.primary { background: linear-gradient(180deg, #ffcb71, #ffb53e); border-color: #ffb53e; color: #16181b; }
+  :host([data-hc-theme="anthracite"]) .hc-toggle input:checked + span { background: #ffb53e; }
   :host([data-hc-theme="anthracite"]) .hc-toggle input:checked + span::after { background: #16181b; }
   :host([data-hc-theme="anthracite"]) .srctag.c { color: #86efac; }
   :host([data-hc-theme="anthracite"]) .allgood, :host([data-hc-theme="anthracite"]) .okv { color: #4ade80; }
   :host([data-hc-theme="anthracite"]) .warnbox { color: #fbbf24; }
   :host([data-hc-theme="anthracite"]) table.assign tr:hover td, :host([data-hc-theme="anthracite"]) tr.circrow:hover td { background: rgba(255,255,255,.03); }
   :host([data-hc-theme="anthracite"]) tr.circchart td { background: transparent; }
-  :host([data-hc-theme="anthracite"]) .opt.on, :host([data-hc-theme="anthracite"]) .person.on { border-color: #c3c8cf; background: rgba(255,255,255,.05); }
-  :host([data-hc-theme="anthracite"]) .opt ha-icon { color: #ff8a3d; }
+  :host([data-hc-theme="anthracite"]) .opt.on, :host([data-hc-theme="anthracite"]) .person.on { border-color: #ffb53e; background: rgba(255,255,255,.05); }
+  :host([data-hc-theme="anthracite"]) .opt ha-icon { color: #ffb53e; }
   :host([data-hc-theme="anthracite"]) .roomitem ha-icon { color: #8d949d; }
   :host([data-hc-theme="anthracite"]) .roomitem.on { background: linear-gradient(90deg, #3a3f47, #2b2f35); color: #fff; }
-  :host([data-hc-theme="anthracite"]) .roomitem.on ha-icon { color: #ff8a3d; }
-  :host([data-hc-theme="anthracite"]) .steps span { background: #c3c8cf; color: #16181b; }
+  :host([data-hc-theme="anthracite"]) .roomitem.on ha-icon { color: #ffb53e; }
+  :host([data-hc-theme="anthracite"]) .steps span { background: #ffb53e; color: #16181b; }
   :host([data-hc-theme="anthracite"]) svg.chart .bg { fill: #181a1e; }
   :host([data-hc-theme="anthracite"]) .hc-flowcard, :host([data-hc-theme="anthracite"]) .flowcard { background: linear-gradient(180deg, #212429, #1c1f23); }
   :host([data-hc-theme="anthracite"]) a.card.esum:hover { box-shadow: 0 10px 30px rgba(0,0,0,.35); border-color: rgba(255,255,255,.12); }
@@ -4089,6 +4616,18 @@ const PANEL_CSS = `
   .colpre i { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border-radius: 8px; border: 1px solid rgba(127,127,127,.3); }
   .colpre b { font-size: 11px; padding: 2px 5px; border-radius: 5px; }
   .colpre s { width: 8px; height: 16px; border-radius: 3px; }
+  .captain-look { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; }
+  .topr { max-width:100%; flex-wrap:wrap; }
+  :host([data-hc-theme="light"]) { background:#f7f4ed; color:var(--primary-text-color); accent-color:#995b00; }
+  :host([data-hc-theme="light"]) .side { background:linear-gradient(#fffefa,#f8f2e7); }
+  :host([data-hc-theme="light"]) .nav .tab.on,
+  :host([data-hc-theme="light"]) .roomitem.on { background:#ffebbf; color:#764300; }
+  :host([data-hc-theme="light"]) .btn.primary { background:#ffb53e; color:#261b09; border-color:#ffb53e; }
+  :host([data-hc-theme="light"]) .card, :host([data-hc-theme="light"]) .kt {
+    border-color:var(--hc-line); box-shadow:0 4px 16px #66460c0b;
+  }
+  :host([data-hc-theme="anthracite"]) .appname span:last-child { color:var(--primary-color); }
+  :host([data-hc-theme="light"]) .appname span:last-child { color:var(--primary-color); }
   :host([data-hc-bg]) { background: var(--hcu-bg); }
   :host([data-hc-bg]) .side { background: color-mix(in srgb, var(--hcu-bg) 85%, var(--primary-text-color) 4%); }
   :host([data-hc-card]) .card, :host([data-hc-card]) .kt, :host([data-hc-card]) .wxc, :host([data-hc-card]) .brandc, :host([data-hc-card]) .hc-flowcard, :host([data-hc-card]) .flowcard { background: var(--hcu-card); }
@@ -4126,7 +4665,6 @@ const PANEL_CSS = `
   .entc .erow ha-icon { color: var(--secondary-text-color); --mdc-icon-size: 20px; }
   .entc .erow b { font-weight: 600; white-space: nowrap; }
   .entc .erow.off { opacity: .55; cursor: default; }
-  .ttl .hedit { margin-top: 10px; position: relative; z-index: 2; }
   .btn.ghost { background: transparent; }
   .hbar { margin-bottom: 16px; border: 1px dashed color-mix(in srgb, var(--primary-color) 55%, transparent); }
   .hbar .field.grow input { width: 100%; box-sizing: border-box; }
@@ -4154,8 +4692,13 @@ const PANEL_CSS = `
   .wempty { display: flex; align-items: center; gap: 10px; color: var(--secondary-text-color); min-height: 60px; }
   .wdrop { display: none; }
   .dash.editing .wdrop { display: grid; place-items: center; grid-column: 1 / -1; min-height: 56px; border: 1px dashed var(--divider-color); border-radius: 16px; color: var(--secondary-text-color); font-size: 13px; }
+  .dash.editing .w { cursor: grab; user-select: none; -webkit-user-select: none; }
+  .dash.editing .wcfg { cursor: auto; user-select: text; -webkit-user-select: text; }
+  .content.wmoving, .content.wmoving * { cursor: grabbing !important; }
   .w.wdragging { opacity: .35; }
-  .wghost { box-shadow: 0 16px 40px rgba(0,0,0,.35); border-radius: 18px; background: var(--card-background-color); }
+  .wline { position: fixed; z-index: 49; border-radius: 2px; background: var(--primary-color); box-shadow: 0 0 10px var(--primary-color); pointer-events: none; }
+  .wline[hidden] { display: none; }
+  .wghost { position: fixed; z-index: 50; overflow: hidden; pointer-events: none; opacity: .9; box-shadow: 0 16px 40px rgba(0,0,0,.35); border-radius: 18px; background: var(--card-background-color); }
   @media (max-width: 1250px) { .dmain.wgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wgrid > .w.s2 { grid-column: 1 / -1; } }
   @media (max-width: 760px) { .dmain.wgrid { grid-template-columns: minmax(0, 1fr); } .wgrid > .w.s1, .wgrid > .w.s2 { grid-column: 1 / -1; } .wgrid > .w.tall { grid-row: auto; } }
   @media (max-width: 1500px) { .dside > .w { display: block; } }

@@ -20,6 +20,7 @@ from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_TEMPERATURE,
     EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
@@ -37,10 +38,13 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import logic
+from . import backup, connect, connect31, insights, logic, mould, valve_care
+from .captain_connect import CaptainConnect
 from . import rules as rules_mod
 from . import images
+from .captain_contract import utc
 from .const import (
+    DAYS,
     DEFAULT_NAMES,
     DEFAULT_PROFILES,
     DEFAULT_SCHEDULES,
@@ -61,6 +65,7 @@ from .const import (
     CIRCUIT_ENTITY_KEYS,
     CIRCUIT_TYPES,
     METER_KINDS,
+    MOULD_BUILDINGS,
     PRESETS,
     WINDOW_ACTIONS,
     MODE_AUTO,
@@ -74,6 +79,10 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+# Hours around a return whose warmest planned temperature the house shall have by then, and hours
+# after it in which nobody at home does not lower it again, because people are late sometimes.
+RETURN_AROUND = 2
+RETURN_LATE = 3
 _NOTIFY_SERVICE = re.compile(r"notify\.[a-z0-9_]+")
 
 
@@ -100,11 +109,13 @@ class HeatingHub:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
         self.entry = entry
+        self.captain_connect = CaptainConnect(self)
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.data: dict[str, Any] = {}
         # entity_id -> command Heating Captain last sent: ("heat"|"cool", °C), ("off", None) or ("pause", None)
         self._applied: dict[str, tuple] = {}
         # entity_id -> why the sent value differs from the plan ("window", "away", "cool" …)
+        self._solar_baseline = {}
         self._reason: dict[str, str | None] = {}
         self._season_auto = "heat"
         self._watch_unsub = None
@@ -118,12 +129,19 @@ class HeatingHub:
         self._rules_primed = False
         self._offline: set[str] | None = None
         self._users: list[dict[str, Any]] = []
+        # Return from a vacation: entity_id -> {back, start, on}, and the return the house was heated for
+        self._returns: dict[str, dict[str, Any]] = {}
+        self._back: datetime | None = None
 
     # ------------------------------------------------------------------ setup
 
     async def async_setup(self) -> None:
         stored = await self._store.async_load() or {}
         self.data = {
+            "connect_history": stored.get("connect_history", {}),
+            "connect_accepted": stored.get("connect_accepted", []),
+            "house_follow": stored.get("house_follow"),
+            "learning": stored.get("learning", {}),
             "global_mode": stored.get("global_mode", MODE_MANUAL),
             "active_profile": stored.get("active_profile", DEFAULT_PROFILES[0]["id"]),
             "profiles": stored.get("profiles") or [{**p, "name": self._local_name(p["id"], p["name"])} for p in DEFAULT_PROFILES],
@@ -135,6 +153,9 @@ class HeatingHub:
             "events": stored.get("events", []),
             "users": stored.get("users", {}),
             "override": stored.get("override"),
+            "mould": stored.get("mould", {}),
+            "valve_care": stored.get("valve_care", {}),
+            "backup_undo": stored.get("backup_undo"),
             "images": {"header": "", "rooms": {}, **(stored.get("images") or {})},
         }
         # Discard unsafe values saved before notification services were restricted.
@@ -160,6 +181,7 @@ class HeatingHub:
             self._unsubs.append(
                 self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._on_start)
             )
+        self._unsubs.append(self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._on_stop))
         self._unsubs.append(
             self.hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_registry_change)
         )
@@ -168,9 +190,13 @@ class HeatingHub:
         self._watch_entities()
 
     async def async_unload(self) -> None:
+        # While Captain Connect still runs, so partners never see an open valve as the real target.
+        await valve_care.finish_all(self)
+        self.captain_connect.stop()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        await self._async_save()
         if self._watch_unsub:
             self._watch_unsub()
             self._watch_unsub = None
@@ -221,20 +247,234 @@ class HeatingHub:
         await self.async_evaluate_rules()
         await self.async_evaluate(force=True)
 
+    async def _on_stop(self, _event: Event) -> None:
+        await valve_care.finish_all(self)
+
+    def _celsius(self, attrs):
+        units = getattr(getattr(self.hass, "config", None), "units", None)
+        unit = attrs.get("temperature_unit") or getattr(units, "temperature_unit", None)
+        return not isinstance(unit, str) or unit == "°C"
+
+    def captain_profile(self, eid):
+        cfg = self.data["thermostats"].get(eid)
+        if self.settings.get("connect_test"):
+            return "local"
+        if not self.settings.get("captain_connect") or cfg is None or not cfg.get("enabled", False):
+            return "local"
+        return self.settings.get("connect_mode", "local")
+
+    def captain_rooms(self):
+        if not self.settings.get("captain_connect"):
+            return {}
+        return {eid: self.area_of(eid) for eid, cfg in self.data["thermostats"].items()
+                if cfg.get("enabled", False) and self.hass.states.get(eid)}
+
+    def captain_connections_status(self):
+        """Keep partner diagnostics optional and separate from heating decisions."""
+        if not self.settings.get("captain_connect"):
+            return []
+        partners = []
+        try:
+            for entry in self.hass.config_entries.async_loaded_entries("shutter_captain"):
+                read = getattr(getattr(entry, "runtime_data", None), "captain_connections", None)
+                try:
+                    info = read() if read else None
+                    partners.append(info if isinstance(info, dict) else {"legacy": True})
+                except Exception:
+                    _LOGGER.debug("Partner diagnostics unavailable", exc_info=True)
+                    partners.append({"error": True})
+        except Exception:
+            _LOGGER.debug("Shutter Captain unavailable", exc_info=True)
+        return partners
+
+    def _outlook(self, eid):
+        if not self.settings.get("captain_connect") or self.captain_connect.paused(eid):
+            return None
+        try:
+            for entry in self.hass.config_entries.async_loaded_entries("shutter_captain"):
+                read = getattr(getattr(entry, "runtime_data", None), "captain_outlook", None)
+                if read and (result := connect.legacy_outlook(read(eid))):
+                    return result
+        except Exception:
+            _LOGGER.debug("Optional solar outlook unavailable", exc_info=True)
+        return None
+
+    def _closed_for_solar(self, eid, now):
+        return not self.window_state(eid, now) and all(
+            (state := self.hass.states.get(key)) is not None
+            and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+            for key in self.window_sensors(eid)
+        )
+
+    def _solar_summary(self, eid):
+        s = self.settings
+        if not self.data["thermostats"].get(eid, {}).get("enabled", False):
+            return None
+        if not s.get("captain_connect") or not any(s.get(k) for k in (
+                "connect_learn", "connect_predict", "connect_dashboard")):
+            return None
+        result = self._outlook(eid)
+        if not result:
+            return None
+        result = dict(result)
+        if not s.get("connect_dashboard"):
+            for key in ("shade", "gain", "night"):
+                result.pop(key, None)
+        if s.get("connect_learn"):
+            rec = self.data.get("learning", {}).get(eid, {})
+            result.update(rate=insights.solar_rate(rec), samples=len(rec.get("solar_rates", [])))
+        return result
+
+    def _sample_rooms(self, now):
+        minute = int(now.timestamp() // 60)
+        records = self.data.setdefault("learning", {})
+        for eid, cfg in self.data["thermostats"].items():
+            if not cfg.get("enabled", False):
+                continue
+            st = self.hass.states.get(eid)
+            if not st or st.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+                continue
+            attrs = st.attributes
+            if not self._celsius(attrs):
+                records.pop(eid, None)
+                continue
+            temp = insights.number(attrs.get("current_temperature"))
+            active = attrs.get("hvac_action") == "heating"
+            valve = self.hass.states.get(cfg["valve_entity"]) if cfg.get("valve_entity") else None
+            value = insights.number(valve.state) if valve and valve.attributes.get("unit_of_measurement") == "%" else None
+            demand = value / 100 if value is not None else float(active)
+            if valve_care.run_of(self, eid):
+                # A valve moved for its own protection says nothing about how the room heats up.
+                active, demand = False, 0
+            rec = records.setdefault(eid, {})
+            if attrs.get("hvac_action") is None and st.state == "heat" and demand > 0 and not valve_care.run_of(self, eid):
+                active = True
+            rec["valve"] = value
+            insights.sample(rec, minute, temp, active, bool(self.window_state(eid, now)),
+                            now.date().isoformat(), demand)
+            if self.settings.get("connect_learn") and self.settings.get("captain_connect"):
+                idle = attrs.get("hvac_action") == "idle" or (value == 0 and not attrs.get("hvac_action"))
+                eligible = (idle and not demand and st.state != "off" and self.season() != "cool"
+                            and self.effective_mode(eid) == MODE_AUTO and minute >= rec.get("until", 0)
+                            and self._closed_for_solar(eid, now)
+                            and (self._outlook(eid) or {}).get("sunny"))
+                insights.solar_sample(rec, minute, temp, eligible)
+
+    def _insight(self, eid, now):
+        rec = self.data.get("learning", {}).get(eid, {})
+        st = self.hass.states.get(eid)
+        live = st is not None and st.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+        attrs = st.attributes if live else {}
+        temp = insights.number(attrs.get("current_temperature"))
+        target = insights.number(attrs.get("temperature"))
+        if run := valve_care.run_of(self, eid):
+            target = run["temp"]
+        minute = int(now.timestamp() // 60)
+        points = [p for p in rec.get("points", []) if 0 <= minute - p[0] <= 180]
+        problem = None
+        if not live:
+            problem = "offline"
+        elif temp is None:
+            problem = "missing"
+        elif rec.get("stalled") and rec.get("start") and attrs.get("hvac_action") == "heating" and target and target > temp + 0.5:
+            problem = "stalled"
+        elif rec.get("valve") == 0 and attrs.get("hvac_action") == "heating":
+            problem = "valve"
+        return {"heating": attrs.get("hvac_action") == "heating", "points": points[::5] + (points[-1:] if len(points) % 5 != 1 else []),
+                "valve": rec.get("valve") if live else None, "issue": problem,
+                "load": rec.get("load", 0) if rec.get("day") == now.date().isoformat() else 0,
+                "samples": len(rec.get("rates", [])), "eta": insights.forecast(rec, temp, target),
+                "drop": minute < rec.get("until", 0), "temp": temp, "target": target}
+
+    def captain_energy(self, eid):
+        """Read-only pairing for the optional Shutter Captain energy view."""
+        if self.settings.get("connect_test") or self.captain_profile(eid) == "manual":
+            return None
+        if not self.settings.get("captain_connect") or eid not in self.data["thermostats"] or valve_care.run_of(self, eid):
+            return None
+        if self.effective_mode(eid) != MODE_AUTO or not self.data["thermostats"][eid].get("enabled", False):
+            return None
+        st = self.hass.states.get(eid)
+        if not st or st.state in ("off", STATE_UNKNOWN, STATE_UNAVAILABLE) or not self._celsius(st.attributes):
+            return None
+        if not self._closed_for_solar(eid, dt_util.now()) or self.room_cfg(self.area_of(eid)).get("off"):
+            return None
+        values = self._insight(eid, dt_util.now())
+        if values["issue"] or values["drop"] or not self._partner_temperatures(values):
+            return None
+        return {"temp": values["temp"], "target": values["target"], "cool": self.season() == "cool",
+                "outdoor": insights.number(self.outdoor_temperature()), "load": values["load"]}
+
+    @staticmethod
+    def _partner_temperatures(values):
+        return all(type(values.get(k)) in (int, float) and -100 <= values[k] <= 150 for k in ("temp", "target"))
+
+    def captain_climate(self, eid):
+        """Read-only contract for an explicitly paired Shutter Captain controller."""
+        cfg = self.data["thermostats"].get(eid)
+        now = dt_util.now()
+        if not self.settings.get("captain_connect") or cfg is None or not cfg.get("enabled", False):
+            return None
+        if self.settings.get("connect_test") or self.captain_profile(eid) == "manual":
+            return None
+        if self.effective_mode(eid) != MODE_AUTO or self.room_cfg(self.area_of(eid)).get("off"):
+            return None
+        if any((sensor := self.hass.states.get(key)) is None or sensor.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+               for key in self.window_sensors(eid)):
+            return None
+        if self.captain_connect.paused(eid) or valve_care.run_of(self, eid):
+            return None
+        if self.window_state(eid, now) or self.presence(now)["away"]:
+            return None
+        if self.override_temp(now) is not None or self.room_boost(self.area_of(eid), now):
+            return None
+        values = self._insight(eid, now)
+        if values["drop"] or values["issue"] or not self._partner_temperatures(values):
+            return None
+        st = self.hass.states.get(eid)
+        if st.state == "off" or not self._celsius(st.attributes):
+            return None
+        # Do not let a temporary solar setback trigger premature shading.
+        target = values["target"]
+        if self._reason.get(eid) == "solar" and self._applied.get(eid) == ("heat", target):
+            target = self._solar_baseline.get(eid, target)
+        return {"temp": values["temp"], "target": target, "cool": self.season() == "cool",
+                "profile": self.captain_profile(eid),
+                "rate": insights.solar_rate(self.data.get("learning", {}).get(eid, {}))
+                if self.settings.get("connect_learn") else None,
+                "eco": self.captain_profile(eid) == "eco" or (
+                    self.captain_profile(eid) == "local" and self.settings.get("connect_eco", False))}
+
     async def _on_minute(self, _now: datetime) -> None:
+        self.captain_connect.schedule()
+        now = dt_util.now()
+        self._sample_rooms(now)
         await self.async_evaluate_rules()
+        await valve_care.tick(self, now)
         await self.async_evaluate()
         self._check_offline()
+        try:
+            mould.tick(self, now)
+        except Exception:
+            _LOGGER.exception("Mould warning failed")
+        try:
+            connect.tick(self, now)
+        except Exception:
+            _LOGGER.exception("Captain Connect diagnostics failed")
+        if now.minute % 15 == 0:
+            await self._async_save()
 
     @callback
     def _on_registry_change(self, event: Event) -> None:
         if str(event.data.get(ATTR_ENTITY_ID, "")).startswith(f"{CLIMATE_DOMAIN}."):
+            self.captain_connect.schedule(event)
             if self._sync_thermostats():
                 self.hass.async_create_task(self._async_changed(structure=True))
 
     @callback
     def _on_layout_change(self, _event: Event) -> None:
         """Rooms or floors changed in Home Assistant: push a fresh snapshot."""
+        self.captain_connect.schedule(_event)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
     # ------------------------------------------------------------- properties
@@ -272,6 +512,10 @@ class HeatingHub:
             return device.area_id
         return None
 
+    def area_name(self, area_id: str | None) -> str:
+        area = ar.async_get(self.hass).async_get_area(area_id) if area_id else None
+        return area.name if area else str(area_id or "–")
+
     def area_of(self, entity_id: str) -> str | None:
         """Effective room: Heating Captain override, else Home Assistant's area."""
         override = self.data["thermostats"].get(entity_id, {}).get("area_id")
@@ -301,7 +545,7 @@ class HeatingHub:
         zones = [{"id": z["id"], "name": self._local_name(z["id"], z["name"]), "icon": z["icon"], "areas": []} for z in DEFAULT_ZONES]
         for area in ar.async_get(self.hass).async_list_areas():
             name = area.name.lower()
-            for zone, spec in zip(zones, DEFAULT_ZONES):
+            for zone, spec in zip(zones, DEFAULT_ZONES, strict=True):
                 if any(word in name for word in spec["match"]):
                     zone["areas"].append(area.id)
                     break
@@ -372,31 +616,25 @@ class HeatingHub:
     # -------------------------------------------------- season / window / presence
 
     def outdoor_temperature(self) -> float | None:
-        entity_id = self.settings.get("outdoor_entity")
-        state = self.hass.states.get(entity_id) if entity_id else None
-        if state is None:
-            return None
-        try:
-            if entity_id.startswith("weather."):
-                return float(state.attributes.get("temperature"))
-            return float(state.state)
-        except (TypeError, ValueError):
-            return None
+        return connect.outdoor(self)[0]
 
-    def season(self) -> str:
+    def season(self, *, read_only=False) -> str:
         """Effective season: "heat" or "cool"."""
         s = self.settings
         if s.get("operation") != "heat_cool":
             return "heat"
         if s.get("season") in ("heat", "cool"):
             return s["season"]
+        season = self._season_auto
         out = self.outdoor_temperature()
         if out is not None:
             if out >= float(s.get("season_cool_above", 22.0)):
-                self._season_auto = "cool"
+                season = "cool"
             elif out <= float(s.get("season_heat_below", 16.0)):
-                self._season_auto = "heat"
-        return self._season_auto
+                season = "heat"
+        if not read_only:
+            self._season_auto = season
+        return season
 
     def window_sensors(self, entity_id: str) -> list[str]:
         own = list(self.data["thermostats"].get(entity_id, {}).get("windows") or [])
@@ -461,7 +699,20 @@ class HeatingHub:
                 away = True
             else:
                 pending = True
-        return {"enabled": enabled, "away": away, "pending": pending, "persons": persons}
+        shared_vacation = False
+        if (s.get("captain_connect") and not s.get("connect_test")
+                and s.get("connect_vacation") and s.get("connect_mode") != "manual"):
+            try:
+                for entry in self.hass.config_entries.async_loaded_entries("shutter_captain"):
+                    read = getattr(getattr(entry, "runtime_data", None), "captain_vacation", None)
+                    enabled_ids = frozenset(eid for eid, cfg in self.data["thermostats"].items() if cfg.get("enabled"))
+                    if read and enabled_ids and read(enabled_ids) is True:
+                        away, enabled, pending, shared_vacation = True, True, False, True
+                        break
+            except Exception:
+                _LOGGER.debug("Optional vacation partner unavailable", exc_info=True)
+        return {"enabled": enabled, "away": away, "pending": pending, "persons": persons,
+                "shared_vacation": shared_vacation}
 
     def _presence_applies(self, entity_id: str) -> bool:
         zone = self.zone(self.zone_of(self.area_of(entity_id)) or "")
@@ -473,13 +724,29 @@ class HeatingHub:
         s = self.settings
         modes = state.attributes.get(ATTR_HVAC_MODES) or []
         presence = presence if presence is not None else self.presence(now)
-        away = presence["away"] and self._presence_applies(entity_id)
+        profile = self.captain_profile(entity_id)
+        shared_away = profile == "vacation" and bool(self._outlook(entity_id))
+        away = (presence["away"] or shared_away) and self._presence_applies(entity_id)
         action = self.window_action(entity_id)
         window = action != "none" and self.window_state(entity_id, now) == "open"
+        rec = self.data.get("learning", {}).get(entity_id, {})
+        inferred = (s.get("detect_airing") and self._celsius(state.attributes) and not self.window_sensors(entity_id)
+                    and int(now.timestamp() // 60) < rec.get("until", 0))
         area = self.area_of(entity_id)
         room = self.room_cfg(area)
+
+        def bounded(temp: float) -> float:
+            # Apply explicit room limits after all offsets and temporary overrides.
+            if room.get("min_temp") is not None:
+                temp = max(temp, float(room["min_temp"]))
+            if room.get("max_temp") is not None:
+                temp = min(temp, float(room["max_temp"]))
+            return temp
+
         if room.get("off"):
             return ("off", None), "room_off"
+        window = window or (inferred and action != "none")
+        window_reason = "airing" if inferred else "window"
         if self.season() == "cool":
             if not cfg.get("cooling", True) or "cool" not in modes:
                 return None, "no_cool"
@@ -488,44 +755,141 @@ class HeatingHub:
             if away:
                 temp, reason = max(temp, float(s.get("presence_cool_temp", 28.0))), "away"
             if window:
-                return (("off", None) if "off" in modes else ("pause", None)), "window"
-            return ("cool", round(temp, 2)), reason
-        target = logic.target_at(self.week_for(entity_id, self.room_profile(self.area_of(entity_id))), now)
+                return (("off", None) if "off" in modes else ("pause", None)), window_reason
+            return ("cool", bounded(round(temp, 2))), reason
+        week = self.current_week(entity_id, self.room_profile(area))
+        target = logic.target_at(week, now)
         if target is None:
             return None, None
         value = round(target + float(cfg.get("offset", 0.0)), 2)
         reason = None
-        if room.get("min_temp") is not None:
-            value = max(value, float(room["min_temp"]))
-        if room.get("max_temp") is not None:
-            value = min(value, float(room["max_temp"]))
         override = self.override_temp(now)
         if override is not None:
             value, reason = override, "override"
-            if room.get("min_temp") is not None:
-                value = max(value, float(room["min_temp"]))
+        coming = self._returning(entity_id, state, bounded(value), now, presence, bounded)
+        if coming is not None:
+            # The house is empty and may be lowered by presence as well. The return counts more.
+            value, reason, away = coming, "return", False
+        elif away and self._back and self._back <= now < self._back + timedelta(hours=RETURN_LATE) and not (
+                presence.get("shared_vacation") or shared_away):
+            away = False
         boost = self.room_boost(area, now)
         if boost is not None:
             value, reason, away = boost["temp"], "boost", False
+        if s.get("adaptive_preheat") and self._celsius(state.attributes) and not (away or reason or window or self.window_state(entity_id, now)):
+            change = logic.next_change(week, now)
+            if change:
+                remaining = (datetime.fromisoformat(change["at"]).timestamp() - now.timestamp()) / 60
+                future = bounded(round(change["temp"] + float(cfg.get("offset", 0)), 2))
+                current = insights.number(state.attributes.get("current_temperature"))
+                if any((sensor := self.hass.states.get(key)) is None or sensor.state in (STATE_UNKNOWN, STATE_UNAVAILABLE)
+                       for key in self.window_sensors(entity_id)):
+                    current = None
+                if rec.get("early_at") != change["at"]:
+                    rec.pop("early", None)
+                early = insights.early_target(rec, current, bounded(value), future, remaining)
+                if early is not None:
+                    rec.update(early=early, early_at=change["at"])
+                    return ("heat", early), "preheat"
+        rec.pop("early", None)
         if away and value > float(s.get("presence_temp", 17.0)):
             value, reason = float(s.get("presence_temp", 17.0)), "away"
         if window:
             if action == "pause":
-                return ("pause", None), "window"
+                return ("pause", None), window_reason
             if action == "off" and "off" in modes:
-                return ("off", None), "window"
-            return ("heat", float(s.get("window_temp", 12.0))), "window"
-        return ("heat", value), reason
+                return ("off", None), window_reason
+            return ("heat", bounded(float(s.get("window_temp", 12.0)))), window_reason
+        if (profile not in ("manual", "comfort", "vacation") and s.get("captain_connect")
+                and s.get("connect_predict") and not s.get("connect_test") and not away and not reason
+                and self._celsius(state.attributes) and self._closed_for_solar(entity_id, now)
+                and self.effective_mode(entity_id) == MODE_AUTO and state.state != "off"):
+            info = self._insight(entity_id, now)
+            if not info["drop"] and not info["issue"]:
+                rate = insights.solar_rate(rec) if s.get("connect_learn") else None
+                step = insights.number(state.attributes.get("target_temp_step")) or 0.5
+                normal = bounded(value)
+                reduced = bounded(insights.solar_target(normal, info["temp"], self._outlook(entity_id), rate, step))
+                if reduced < normal and s.get("connect_solar"):
+                    reduced = max(reduced, self.captain_connect.solar_limit(entity_id, normal))
+                if reduced < normal:
+                    self._solar_baseline[entity_id] = normal
+                    return ("heat", reduced), "solar"
+        return ("heat", bounded(value)), reason
+
+    def _return_target(self, entity_id: str, back: datetime, action: str, now: datetime) -> float | None:
+        """What this thermostat has to reach: the warmest plan around the return, from then on the plan itself."""
+        kind, _, key = action.partition(":")
+        if kind == "preset":
+            return self._presets().get(key)
+        profile = self.room_cfg(self.area_of(entity_id)).get("profile")
+        if profile not in self.profile_ids:
+            profile = key if kind == "profile" else self.data["active_profile"]
+        week = self.week_for(entity_id, profile)
+        around = range(-60 * RETURN_AROUND, 60 * RETURN_AROUND + 1, 15) if now < back else ()
+        temps = [logic.target_at(week, back + timedelta(minutes=m)) for m in around] or [logic.target_at(week, now)]
+        offset = float(self.data["thermostats"].get(entity_id, {}).get("offset", 0.0))
+        return max((round(t + offset, 2) for t in temps if t is not None), default=None)
+
+    def _returning(self, entity_id, state, value, now, presence, bounded) -> float | None:
+        """The temperature for the return as soon as this room has to be heated for it, else None."""
+        plan = connect31.homecoming(self, presence)
+        target = self._return_target(entity_id, *plan, now) if plan else None
+        if self._back and self._back > now and (not plan or plan[0] != self._back):
+            self._back = None
+        if target is None:
+            self._returns.pop(entity_id, None)
+            return None
+        back, target = plan[0], bounded(target)
+        row = self._returns.get(entity_id)
+        if not row or row["back"] != back:
+            row = self._returns[entity_id] = dict(back=back, start=None, on=False)
+        if not row["on"]:
+            # The room keeps cooling down until then, so reckon with the lowered temperature already.
+            current = insights.number(state.attributes.get("current_temperature"))
+            low = value if current is None else min(value, current)
+            scale = 1 if self._celsius(state.attributes) else 1.8
+            floor = any(c.get("thermostat") == entity_id and c.get("type") == "floor" for c in self.settings.get("circuits") or [])
+            lead = insights.return_lead(self.data.get("learning", {}).get(entity_id, {}), low / scale, target / scale,
+                                        "floor" if floor else "radiator")
+            row["start"] = back - timedelta(minutes=lead)
+            if now < row["start"]:
+                return None
+            # Once started it stays on, otherwise the warmer room would switch it off again.
+            row["on"] = True
+            if self._back != back:
+                self._back = back
+                self.log_event("info", f"Vorheizen für die Rückkehr am {back:%d.%m. um %H:%M} gestartet", connect31.SOURCE)
+        return target
+
+    def return_start(self, back: datetime) -> str | None:
+        """When the first room starts to heat for the return, in UTC. None while no room does.
+
+        A quarter of an hour is exact enough for a forecast and keeps the shared value calm."""
+        starts = [r["start"] for eid, r in self._returns.items()
+                  if r["back"] == back and self.data["thermostats"].get(eid, {}).get("enabled")
+                  and self.effective_mode(eid) == MODE_AUTO]
+        if not starts:
+            return None
+        first = min(starts)
+        return utc(first.replace(minute=first.minute // 15 * 15, second=0, microsecond=0))
 
     def week_for(self, entity_id: str, profile_id: str) -> dict[str, list[dict]]:
         schedules = self.data["thermostats"].get(entity_id, {}).get("schedules", {})
         return schedules.get(profile_id) or schedules.get(self.profile_ids[0]) or FALLBACK_SCHEDULE
 
+    def current_week(self, entity_id: str, profile_id: str) -> dict[str, list[dict]]:
+        """The plan that counts now. The stored plan stays as it is, also during a holiday at home."""
+        week = self.week_for(entity_id, profile_id)
+        if profile_id == "urlaub" or not week.get("sat") or not connect31.holiday_home(self):
+            return week
+        return {day: week["sat"] if day in DAYS[:5] else points for day, points in {**dict.fromkeys(DAYS, []), **week}.items()}
+
     def status(self, entity_id: str, now: datetime | None = None) -> dict[str, Any]:
         now = now or dt_util.now()
         area = self.area_of(entity_id)
         profile = self.room_profile(area)
-        week = self.week_for(entity_id, profile)
+        week = self.current_week(entity_id, profile)
         cfg = self.data["thermostats"].get(entity_id, {})
         return {
             "entity_id": entity_id,
@@ -576,6 +940,8 @@ class HeatingHub:
                 continue
             if not cfg.get("enabled", False) or self.effective_mode(entity_id) != MODE_AUTO:
                 continue
+            if valve_care.run_of(self, entity_id):
+                continue
             state = self.hass.states.get(entity_id)
             if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                 continue
@@ -600,6 +966,7 @@ class HeatingHub:
 
     async def _async_apply(self, entity_id: str, state, cmd: tuple) -> None:
         mode, value = cmd
+        solar = self._reason.get(entity_id) == "solar"
         hvac_modes = state.attributes.get(ATTR_HVAC_MODES) or []
         try:
             if mode == "off" and "off" not in hvac_modes:
@@ -637,6 +1004,12 @@ class HeatingHub:
                     await self.hass.services.async_call(
                         CLIMATE_DOMAIN, SERVICE_SET_HVAC_MODE, {ATTR_ENTITY_ID: entity_id, "hvac_mode": target}, blocking=True
                     )
+                if switch and solar:
+                    # A grant or manual override may have changed during the awaited mode switch.
+                    current = self.hass.states.get(entity_id)
+                    if (not current or not self.data["thermostats"].get(entity_id, {}).get("enabled")
+                            or self.desired(entity_id, current, dt_util.now()) != (cmd, "solar")):
+                        return
                 if switch or state.attributes.get(ATTR_TEMPERATURE) != value or state.state != target:
                     await self.hass.services.async_call(
                         CLIMATE_DOMAIN, SERVICE_SET_TEMPERATURE, {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: value}, blocking=True
@@ -650,6 +1023,7 @@ class HeatingHub:
     async def _async_hand_back(self, entity_ids: list[str]) -> None:
         """Room/global went to Manuell: optionally return control to the thermostat's own schedule."""
         for entity_id in entity_ids:
+            await valve_care.finish(self, entity_id, moved=False)
             self._applied.pop(entity_id, None)
             if not self.data["thermostats"].get(entity_id, {}).get("enabled", False):
                 continue
@@ -673,10 +1047,12 @@ class HeatingHub:
         await self._store.async_save(self.data)
 
     async def _async_changed(self, structure: bool = False, reevaluate: set[str] | None = None) -> None:
+        self.captain_connect.schedule()
         await self._async_save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
         if reevaluate:
             for eid in reevaluate:
+                await valve_care.finish(self, eid, moved=False)
                 self._applied.pop(eid, None)
             await self.async_evaluate(force=True, only=reevaluate)
         rooms = frozenset(self.rooms_with_thermostats())
@@ -720,7 +1096,19 @@ class HeatingHub:
     async def async_save_room_options(self, area_id: str | None, changes: dict[str, Any]) -> None:
         """Per-room options: off, min/max temperature, boost (minutes, 0 = stop)."""
         key = area_id or "_none"
-        room = self.data["rooms"].setdefault(key, {})
+        self.data["rooms"][key] = self._clean_room(self.data["rooms"].get(key, {}), changes)
+        # A humidity sensor is only read, so the thermostats need no new command.
+        await self._async_changed(reevaluate=set(self._entities_in(area_id)) if set(changes) - {"humidity_entity"} else None)
+
+    def _clean_room(self, room: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+        room = dict(room)
+        if "humidity_entity" in changes:
+            sensor = str(changes["humidity_entity"] or "").strip()
+            if sensor and not re.fullmatch(r"sensor\.[a-z0-9_]+", sensor):
+                raise ValueError(sensor)
+            room.pop("humidity_entity", None)
+            if sensor:
+                room["humidity_entity"] = sensor
         if "off" in changes:
             room["off"] = bool(changes["off"])
         for limit in ("min_temp", "max_temp"):
@@ -747,7 +1135,7 @@ class HeatingHub:
                 if not 5.0 <= temp <= 30.0:
                     raise ValueError("boost_temp")
                 room["boost"] = {"temp": temp, "until": (dt_util.now() + timedelta(minutes=minutes)).isoformat()}
-        await self._async_changed(reevaluate=set(self._entities_in(area_id)))
+        return room
 
     async def async_set_room_profile(self, area_id: str | None, profile_id: str | None) -> None:
         if profile_id and profile_id not in self.profile_ids:
@@ -808,26 +1196,27 @@ class HeatingHub:
         cfg = self.data["thermostats"].get(entity_id)
         if cfg is None:
             raise ValueError(entity_id)
-        s = self.settings
-        structure = False
+        self.data["thermostats"][entity_id] = self._clean_thermostat(cfg, changes, self.settings, self.profile_ids)
+        if "windows" in changes:
+            self._watch_entities()
+        await self._async_changed(structure="enabled" in changes or "area_id" in changes, reevaluate={entity_id})
+
+    def _clean_thermostat(self, cfg: dict[str, Any], changes: dict[str, Any], s: dict[str, Any], profile_ids: list[str]) -> dict[str, Any]:
+        cfg = copy.deepcopy(cfg)
         if "enabled" in changes:
             cfg["enabled"] = bool(changes["enabled"])
-            structure = True
         if "area_id" in changes:
             area = changes["area_id"] or None
             if area and not ar.async_get(self.hass).async_get_area(area):
                 raise ValueError(area)
             cfg["area_id"] = area
-            structure = True
         if "offset" in changes:
             offset = round(float(changes["offset"] or 0.0), 1)
             if not -5.0 <= offset <= 5.0:
                 raise ValueError("offset")
             cfg["offset"] = offset
-            self._applied.pop(entity_id, None)
         if "windows" in changes:
             cfg["windows"] = self._clean_entities(changes["windows"], ("binary_sensor", "input_boolean", "switch", "cover", "sensor"))
-            self._watch_entities()
         if "cooling" in changes:
             cfg["cooling"] = bool(changes["cooling"])
         if "cool_temp" in changes:
@@ -842,10 +1231,10 @@ class HeatingHub:
             cfg["valve_entity"] = valve
         if "schedules" in changes:
             for pid, week in (changes["schedules"] or {}).items():
-                if pid not in self.profile_ids:
+                if pid not in profile_ids:
                     raise ValueError(pid)
                 cfg.setdefault("schedules", {})[pid] = logic.clean_week(week, s["min_temp"], s["max_temp"], s["step"])
-        await self._async_changed(structure=structure, reevaluate={entity_id})
+        return cfg
 
     @staticmethod
     def _clean_entities(values: Any, domains: tuple[str, ...]) -> list[str]:
@@ -865,9 +1254,10 @@ class HeatingHub:
         zone = next((z for z in self.data["zones"] if z["id"] == zone_id), None)
         if zone is None:
             raise ValueError(zone_id)
+        original = zone
+        zone = dict(original)
         if "windows" in changes:
             zone["windows"] = self._clean_entities(changes["windows"], ("binary_sensor", "input_boolean", "switch", "cover", "sensor"))
-            self._watch_entities()
         if "presence" in changes:
             zone["presence"] = bool(changes["presence"])
         if "window_action" in changes:
@@ -875,6 +1265,9 @@ class HeatingHub:
             if action and action not in WINDOW_ACTIONS:
                 raise ValueError(action)
             zone["window_action"] = action
+        original.update(zone)
+        if "windows" in changes:
+            self._watch_entities()
         entities = {e for a in zone["areas"] for e in self._entities_in(a)}
         await self._async_changed(reevaluate=entities)
 
@@ -1015,14 +1408,35 @@ class HeatingHub:
         floors.async_update(floor_id, **changes)
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
-    async def async_save_settings(self, changes: dict[str, Any]) -> None:
-        merged = {**self.settings}
+    async def async_accept_deviation(self, signature: str, accepted: bool) -> None:
+        """Confirm a difference between plugins as intended, or report it again."""
+        exchange = self.captain_connect.exchange
+        if exchange is None:
+            raise ValueError("Captain Connect")
+        exchange.accept(signature, accepted)
+        self.data["connect_accepted"] = exchange.accepted
+        await self._async_changed()
+
+    async def async_follow_house(self, on: bool, table: dict[str, str]) -> None:
+        """Adopt the house mode of 3D Captain by itself, or stop doing so."""
+        exchange = self.captain_connect.exchange
+        if exchange is None:
+            raise ValueError("Captain Connect")
+        exchange.follower.configure(on, table)
+        if not on:
+            await connect31.release(self)
+
+    def _merge_settings(self, base: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
+        """Check changed settings and return the complete new set. Changes nothing."""
+        merged = {**base}
         for key in DEFAULT_SETTINGS:
             if key not in changes:
                 continue
             value = changes[key]
             default = DEFAULT_SETTINGS[key]
             if isinstance(default, bool):
+                if (key == "captain_connect" or key.startswith("connect_")) and type(value) is not bool:
+                    raise ValueError(key)
                 value = bool(value)
             elif isinstance(default, str):
                 value = "" if value is None else str(value).strip()
@@ -1039,6 +1453,10 @@ class HeatingHub:
             else:
                 value = type(default)(value)
             merged[key] = value
+        if merged["connect_mode"] not in connect.MODES:
+            raise ValueError("connect_mode")
+        if merged["connect_backup"] and not re.fullmatch(r"(weather|sensor)\.[a-z0-9_]+", merged["connect_backup"]):
+            raise ValueError("connect_backup")
         if merged["min_temp"] >= merged["max_temp"] or merged["step"] <= 0:
             raise ValueError("settings")
         if merged["operation"] not in OPERATIONS or merged["season"] not in SEASONS or merged["window_action"] not in WINDOW_ACTIONS:
@@ -1094,10 +1512,44 @@ class HeatingHub:
         if any(level not in rules_mod.LEVELS for level in merged["notify_levels"]):
             raise ValueError("notify_levels")
         merged["energy_currency"] = str(merged["energy_currency"] or "€").strip()[:5] or "€"
-        passive = tuple(k for k in DEFAULT_SETTINGS if k.startswith("flow_")) + ("language", "outdoor_entity", "dashboard", "presets", "boost_temp", "boost_minutes", "circuits", "notify_service", "notify_levels", "notify_persistent") + tuple(k for k in DEFAULT_SETTINGS if k.startswith("energy_"))
+        if merged["mould_building"] not in MOULD_BUILDINGS:
+            raise ValueError("mould_building")
+        merged["valve_protect_thermostats"] = self._clean_entities(merged["valve_protect_thermostats"], (CLIMATE_DOMAIN,))
+        if (merged["valve_protect_day"] not in DAYS or not logic.TIME_RE.match(merged["valve_protect_time"])
+                or not 3 <= merged["valve_protect_minutes"] <= 15
+                or not all(1 <= merged[k] <= 12 for k in ("valve_protect_from", "valve_protect_to"))):
+            raise ValueError("valve_protect")
+        return merged
+
+    async def async_save_settings(self, changes: dict[str, Any]) -> None:
+        merged = self._merge_settings(self.settings, changes)
+        if not merged["connect_learn"] or not merged["captain_connect"]:
+            for rec in self.data.get("learning", {}).values():
+                rec.pop("solar_start", None)
+        history = self.data.setdefault("connect_history", {})
+        for toggle, keys in (("connect_checks", ("issues", "since", "checked")),
+                             ("connect_journal", ("last", "journal")),
+                             ("connect_weekly", ("meter", "days", "sent"))):
+            if not merged[toggle]:
+                for key in keys:
+                    history.pop(key, None)
+        passive = ("connect_v3", "connect_thermal", "connect_geometry", "connect_light", "connect_modes",
+                   "connect_test", "connect_solar", "connect_checks", "connect_weekly", "connect_journal", "connect_fallback",
+                   "connect_backup", "captain_connect", "connect_predict", "connect_learn", "connect_dashboard", "connect_eco") + tuple(k for k in DEFAULT_SETTINGS if k.startswith("flow_")) + ("language", "outdoor_entity", "dashboard", "presets", "boost_temp", "boost_minutes", "circuits", "notify_service", "notify_levels", "notify_persistent") + tuple(k for k in DEFAULT_SETTINGS if k.startswith(("energy_", "mould_", "valve_")))
         engine_changed = any(merged[k] != self.settings.get(k) for k in DEFAULT_SETTINGS if k not in passive)
+        solar_changed = any(merged[k] != self.settings.get(k) for k in (
+            "captain_connect", "connect_predict", "connect_learn"))
+        permissions_changed = any(merged[k] != self.settings.get(k) for k in (
+            "connect_thermal", "connect_geometry", "connect_light", "connect_modes", "connect_v3", "connect_solar"))
         self.data["settings"] = merged
+        if not self.captain_connect.shared or permissions_changed:
+            self.captain_connect.clear_shared_rooms()
         self._watch_entities()
+        if permissions_changed and merged["connect_solar"] and "solar" in self._reason.values():
+            solar_changed = True
+        if solar_changed and not engine_changed and not merged["connect_test"] and ("solar" in self._reason.values() or merged["connect_predict"]
+                                                     or merged["connect_mode"] == "vacation"):
+            await self.async_evaluate()
         await self._async_changed(reevaluate=set(self.data["thermostats"]) if engine_changed else None)
 
     @staticmethod
@@ -1246,9 +1698,60 @@ class HeatingHub:
             "zones_side_by_side": bool(value.get("zones_side_by_side", True)),
         }
 
-    # ----------------------------------------------------------------- export
+    # ----------------------------------------------------------------- backup (1.9)
+
+    def export_backup(self) -> dict[str, Any]:
+        return backup.export(self)
+
+    def check_backup(self, file: Any) -> dict[str, Any]:
+        return backup.check(self, file)[1]
+
+    async def async_import_backup(self, file: Any) -> None:
+        """Replace the setup by a checked file. The previous one is kept for one undo."""
+        clean, _ = backup.check(self, file)
+        previous = backup.export(self)
+        await self._async_restore(clean)
+        self.data["backup_undo"] = previous
+        self.log_event("info", "Einstellungen aus einer Sicherung übernommen", "user")
+        await self._async_restart()
+
+    async def async_undo_import(self) -> None:
+        if not self.data.get("backup_undo"):
+            raise ValueError("backup_undo")
+        clean, _ = backup.check(self, self.data["backup_undo"])
+        await self._async_restore(clean)
+        self.data["backup_undo"] = None
+        self.log_event("info", "Vorherige Einstellungen wiederhergestellt", "user")
+        await self._async_restart()
+
+    async def _async_restore(self, clean: dict[str, Any]) -> None:
+        await valve_care.finish_all(self)
+        # Thermostats the file does not know keep their plan, new profiles start with the default one.
+        kept = {eid: cfg for eid, cfg in self.data["thermostats"].items() if eid not in clean["thermostats"]}
+        for cfg in kept.values():
+            cfg["schedules"] = {p["id"]: cfg.get("schedules", {}).get(p["id"])
+                                or copy.deepcopy(DEFAULT_SCHEDULES.get(p["id"], FALLBACK_SCHEDULE)) for p in clean["profiles"]}
+        follow = {**(self.data.get("house_follow") or {}), **clean["house_follow"]}
+        self.data.update({**clean, "thermostats": {**kept, **clean["thermostats"]}, "house_follow": follow, "override": None})
+
+    async def _async_restart(self) -> None:
+        """Load everything afresh, so rooms, switches, rules and Captain Connect use the new setup."""
+        await self._async_save()
+        self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
+    async def async_run_valve(self, entity_id: str) -> None:
+        """Move one valve now, to try it out."""
+        if self.data.get("valve_care", {}).get("runs"):
+            raise ValueError("valve_running")
+        await valve_care.start(self, entity_id, by_hand=True)
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
 
     # ------------------------------------------------- 1.8: Eco/override, rules, events, users
+
+    def room_activities(self) -> dict[str, str] | None:
+        """What Light Captain reports the rooms are used for. None without a release."""
+        return connect31.activities(self)
 
     def override(self, now: datetime | None = None) -> dict[str, Any] | None:
         """Global preset override set by a rule ({preset, temp, until, source}) or None."""
@@ -1498,6 +2001,10 @@ class HeatingHub:
             thermostats.append(
                 {
                     **self.status(entity_id, now),
+                    "insight": self._insight(entity_id, now),
+                    "solar": self._solar_summary(entity_id),
+                    "contacts": self.window_sensors(entity_id),
+                    "valve_care": valve_care.snapshot(self, entity_id),
                     "ha_area_id": self.ha_area(entity_id),
                     "area_override": cfg.get("area_id"),
                     "schedules": {pid: self.week_for(entity_id, pid) for pid in self.profile_ids},
@@ -1515,6 +2022,8 @@ class HeatingHub:
                 "min_temp": cfg.get("min_temp"),
                 "max_temp": cfg.get("max_temp"),
                 "boost": self.room_boost(area, now),
+                "humidity_entity": cfg.get("humidity_entity") or "",
+                "mould": mould.snapshot(self, area),
             }
         known_areas = {a["area_id"] for a in areas}
         floors = sorted(
@@ -1538,11 +2047,19 @@ class HeatingHub:
             }
             for z in self.data["zones"]
         ]
+        partners = [connect.legacy_diagnostics(info) for info in self.captain_connections_status()]
         return {
             "version": VERSION,
             "global_mode": self.data["global_mode"],
             "active_profile": self.data["active_profile"],
             "profiles": self.data["profiles"],
+            "connections": partners,
+            "connect_report": connect.snapshot(self, partners),
+            "connect_network": self.captain_connect.network if user and self.role_of(user) == "admin" else [],
+            "connect_deviations": self.captain_connect.deviations if user and self.role_of(user) == "admin" else [],
+            "connect_follow": self.captain_connect.exchange.follower.state()
+            if self.captain_connect.exchange and user and self.role_of(user) == "admin" else None,
+            "connect_analysis": self.captain_connect.analysis if user and self.role_of(user) == "admin" else [],
             "settings": self.settings,
             "areas": areas,
             "rooms": rooms,
@@ -1556,6 +2073,7 @@ class HeatingHub:
             "rules": self.data.get("rules", []),
             "events": self.data.get("events", [])[-100:],
             "images": self.data["images"],
+            "backup_undo": bool(self.data.get("backup_undo")),
             "role": self.role_of(user),
             "users": [
                 {**u, "role": "admin" if u["is_owner"] else self.data.get("users", {}).get(u["id"]) or u["default_role"]}

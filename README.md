@@ -6,6 +6,9 @@
 **Weekly schedules, profiles, automations and energy statistics for every thermostat in Home Assistant –
 all in one sidebar panel, no YAML.**
 
+Under **Captain Connect**, administrators can opt into [Connect 3.0 room sharing](docs/CAPTAIN-CONNECT.md).
+This shares current temperature, setpoint and heating activity locally for every enabled thermostat assigned to a valid area. Sharing is off by default.
+
 🇩🇪 [Deutsche Anleitung](README.de.md)
 
 ### ▶️ Explainer video (2 min)
@@ -32,6 +35,7 @@ all in one sidebar panel, no YAML.**
 | **Energy & statistics** | Electricity, gas, oil and heat meters, price per kWh (fixed or from an entity), daily to yearly consumption, costs and COP. |
 | **Automations** | Rule editor without programming (e.g. *temperature below limit → Comfort*), plus actions for your own Home Assistant automations. |
 | **Messages** | Warnings, errors and events of your heating, optionally sent to a notify service. |
+| **Protection & backup** | Mould warning per room with an airing tip, valve protection in summer and a backup of all settings as a file. Both protections are off at first. |
 | **Card** | A Lovelace card (`custom:heating-captain-card`) for your dashboards. |
 
 German, English and French user interface, light and dark theme.

@@ -89,5 +89,23 @@
       "name": "Neu anwenden",
       "description": "Sendet die aktuellen Solltemperaturen sofort an alle Thermostate in Automatik."
     }
+  },
+  "issues": {
+    "connect_device_area": {
+      "title": "Raum von {subject} ist unterschiedlich hinterlegt",
+      "description": "Die Plugins haben unterschiedliche Werte:\n\n{values}\n\nDie gemeinsame Automatik pausiert für dieses Gerät. Jedes Plugin läuft allein weiter.\n\nGleiche den Wert in einem Plugin an oder bestätige ihn dort unter Captain Connect → Abweichungen mit „Ist so gewollt“."
+    },
+    "connect_room_floor": {
+      "title": "Etage von {subject} ist unterschiedlich hinterlegt",
+      "description": "Die Plugins haben unterschiedliche Werte:\n\n{values}\n\nDas ist nur ein Hinweis, nichts pausiert.\n\nGleiche den Wert in einem Plugin an oder bestätige ihn dort unter Captain Connect → Abweichungen mit „Ist so gewollt“."
+    },
+    "connect_window_azimuth": {
+      "title": "Fensterausrichtung von {subject} ist unterschiedlich hinterlegt",
+      "description": "Die Plugins haben unterschiedliche Werte:\n\n{values}\n\nDie gemeinsame Automatik pausiert für dieses Gerät. Jedes Plugin läuft allein weiter.\n\nGleiche den Wert in einem Plugin an oder bestätige ihn dort unter Captain Connect → Abweichungen mit „Ist so gewollt“."
+    },
+    "connect_cover_thermostat": {
+      "title": "Thermostat für {subject} ist unterschiedlich hinterlegt",
+      "description": "Die Plugins haben unterschiedliche Werte:\n\n{values}\n\nDie gemeinsame Automatik pausiert für dieses Gerät. Jedes Plugin läuft allein weiter.\n\nGleiche den Wert in einem Plugin an oder bestätige ihn dort unter Captain Connect → Abweichungen mit „Ist so gewollt“."
+    }
   }
 }

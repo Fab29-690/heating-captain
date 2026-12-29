@@ -1,3 +1,5 @@
+import { appearance, observeAppearance } from "./captain-appearance.js";
+
 /* Heating Captain – dashboard card and shared UI helpers.
  *
  *   type: custom:heating-captain-card
@@ -300,6 +302,25 @@ const HC_I18N_PATTERNS = {
 
 /* v1.3: cooling, windows, presence, water flow, dashboard editor */
 const HC_I18N_13 = [
+  ["Absenken, wenn du verreist bist", "Lower while you are travelling", "Réduire quand vous êtes en voyage"],
+  ["Ist in Shutter Captain „Verreist“ eingeschaltet, senkt die Heizung bei aktiver Kopplung alle anwesenheitsgesteuerten Räume ab. „Urlaub zu Hause“ senkt nicht ab.", "While Travelling is on in Shutter Captain, all presence-controlled rooms are lowered when paired. Holiday at home does not lower anything.", "Si « En voyage » est activé dans Shutter Captain, les pièces pilotées par la présence sont réduites. « Vacances à la maison » ne réduit rien."],
+  ["Wochenendplan bei „Urlaub zu Hause“", "Weekend plan for “Holiday at home”", "Programme du week-end pour « Vacances à la maison »"],
+  ["Du hast frei und bist da: Montag bis Freitag gilt dann der Plan vom Samstag. So bleibt es auch vormittags warm. Es zählt „Urlaub zu Hause“ im Hausmodus von 3D Captain oder in Shutter Captain. Dein Zeitplan wird nicht geändert.", "You are off work and at home: Monday to Friday then use the plan of Saturday, so mornings stay warm too. Holiday at home counts in the house mode of 3D Captain or in Shutter Captain. Your schedule is not changed.", "Vous êtes en congé et à la maison : du lundi au vendredi, le programme du samedi s'applique, il fait donc aussi chaud le matin. Le mode « Vacances à la maison » de 3D Captain ou de Shutter Captain compte. Votre programme n'est pas modifié."],
+  ["Raumanalyse", "Room analysis", "Analyse des pièces"],
+  ["Temperaturverlauf, Diagnose und Prognose", "Temperature history, diagnostics and forecast", "Historique, diagnostic et prévision"],
+  ["Lernendes Vorheizen", "Adaptive preheating", "Préchauffage adaptatif"],
+  ["Lüften erkennen", "Detect airing", "Détection d’aération"],
+  ["Gemeinsamer Energiesparmodus", "Shared energy saving", "Économie d’énergie partagée"],
+  ["Nach drei gemessenen Heizintervallen bis zu 90 Minuten früher starten.", "Start up to 90 minutes early after three measured heating intervals.", "Démarrer jusqu’à 90 minutes plus tôt après trois périodes de chauffe mesurées."],
+  ["Ohne Fensterkontakt gilt bei 1,5 °C Abfall in fünf Minuten die Fensteraktion für zehn Minuten.", "Without a contact, apply the window action for ten minutes after a 1.5 °C drop in five minutes.", "Sans contact, appliquer l’action fenêtre pendant dix minutes après une baisse de 1,5 °C en cinq minutes."],
+  ["Bei aktiver Kopplung früher verschatten oder Sonnenwärme nutzen, sobald die Raumtemperatur um 0,5 °C vom Soll abweicht.", "When paired, shade or use solar gain earlier at 0.5 °C from target.", "Après couplage, anticiper la protection ou les apports solaires à 0,5 °C de la consigne."],
+  ["Raumtemperatur und Sollwert für gekoppelte Rollläden freigeben. Zuordnung im Shutter Captain Cockpit.", "Share room temperature and target with paired shutters. Pair in the Shutter Captain cockpit.", "Partager les températures et consignes avec les volets associés dans Shutter Captain."],
+  ["Kostenanteil heute", "Estimated share today", "Part estimée du jour"],
+  ["Keine Feuchtemessung", "No humidity reading", "Humidité indisponible"],
+  ["Verlauf wird aufgezeichnet …", "Recording history …", "Enregistrement en cours …"],
+  ["Keine Auffälligkeit", "No issues detected", "Aucune anomalie"],
+  ["Seit einer Stunde kaum Erwärmung", "Little warming in one hour", "Faible réchauffement en une heure"],
+  ["Heizung aktiv bei geschlossenem Ventil", "Heating with the valve closed", "Chauffage actif avec vanne fermée"],
   ["Wasserfluss", "Water flow", "Circuit d'eau"],
   ["Fenster offen", "Window open", "Fenêtre ouverte"],
   ["zu Hause", "at home", "à la maison"],
@@ -529,6 +550,10 @@ const HC_I18N_13 = [
   ["Zeitprogramme", "Schedules", "Programmes horaires"],
   ["Energie & Statistik", "Energy & statistics", "Énergie & statistiques"],
   ["Automatisierungen", "Automations", "Automatisations"],
+  ["Menü einklappen", "Collapse menu", "Réduire le menu"],
+  ["Menü ausklappen", "Expand menu", "Développer le menu"],
+  ["Menü ausblenden", "Hide menu", "Masquer le menu"],
+  ["Menü anzeigen", "Show menu", "Afficher le menu"],
   ["Meldungen", "Messages", "Messages"],
   ["Aus", "Off", "Arrêt"],
   ["Raumzustand", "Room status", "État de la pièce"],
@@ -759,6 +784,10 @@ const HC_I18N_13 = [
   ["Entität", "Entity", "Entité"],
   ["Zustand", "State", "État"],
   ["Sensor offline", "Sensor offline", "Capteur hors ligne"],
+  ["Raumaktivität aus Light Captain", "Room activity from Light Captain", "Activité de la pièce selon Light Captain"],
+  ["Aktivität", "Activity", "Activité"],
+  ["Fernsehen → Komfort", "Watching TV → comfort", "Télévision → confort"],
+  ["durch den Hausmodus", "by the house mode", "par le mode de la maison"],
   ["Sensor", "Sensor", "Capteur"],
   ["seit Minuten", "for minutes", "depuis minutes"],
   ["Uhrzeit zwischen", "Time between", "Heure entre"],
@@ -878,6 +907,93 @@ const HC_I18N_13 = [
   ["Einstellungen kann nur ein Administrator von Heating Captain ändern.", "Only a Heating Captain administrator can change settings.", "Seul un administrateur de Heating Captain peut modifier les réglages."],
 ];
 for (const [de, en, fr] of HC_I18N_13) { HC_I18N.en[de] = en; HC_I18N.fr[de] = fr; }
+/* 1.9 – Schutz & Sicherung */
+const HC_I18N_19 = [
+  ["Schutz & Sicherung", "Protection & backup", "Protection et sauvegarde"],
+  ["Schimmel", "Mould", "Moisissure"],
+  ["Unbedenklich", "Fine", "Sans risque"],
+  ["Im Auge behalten", "Keep an eye on it", "À surveiller"],
+  ["Schimmelgefahr", "Risk of mould", "Risque de moisissure"],
+  ["Schimmelgefahr in {n}", "Risk of mould in {n}", "Risque de moisissure : {n}"],
+  ["Erhöhte Feuchte in {n}", "Raised humidity in {n}", "Humidité élevée : {n}"],
+  ["Misst noch", "Still measuring", "Mesure en cours"],
+  ["Lüfte 5 bis 10 Minuten mit weit offenem Fenster, am besten mehrmals am Tag.", "Air for 5 to 10 minutes with windows wide open, ideally several times a day.", "Aérez 5 à 10 minutes fenêtres grandes ouvertes, de préférence plusieurs fois par jour."],
+  ["Draußen ist die Luft gerade fast genauso feucht. Lüften hilft im Moment wenig, warte auf kühlere oder trockenere Luft.", "The air outside is almost as humid right now. Airing helps little at the moment, wait for cooler or drier air.", "L'air extérieur est presque aussi humide. Aérer aide peu pour le moment, attendez un air plus frais ou plus sec."],
+  ["Ein Fenster ist offen. Schließe es nach 5 bis 10 Minuten wieder, damit die Wände nicht auskühlen.", "A window is open. Close it after 5 to 10 minutes so the walls do not cool down.", "Une fenêtre est ouverte. Refermez-la après 5 à 10 minutes pour que les murs ne refroidissent pas."],
+  ["Der Raum ist recht kühl. Auf 18 °C oder etwas mehr geheizt, trocknen die Wände leichter.", "The room is rather cool. Heated to 18 °C or a little more, the walls dry more easily.", "La pièce est plutôt fraîche. Chauffés à 18 °C ou un peu plus, les murs sèchent mieux."],
+  ["Wird von Heating Captain nicht gesteuert", "Not controlled by Heating Captain", "Non piloté par Heating Captain"],
+  ["Steht auf Manuell, Pause beim Ventilschutz", "Set to Manual, valve protection paused", "En mode manuel, protection de la vanne en pause"],
+  ["Gerade nicht erreichbar", "Not reachable right now", "Injoignable pour le moment"],
+  ["Klimagerät, hat kein Heizungsventil", "Air conditioner, has no heating valve", "Climatiseur, sans vanne de chauffage"],
+  ["Kühlt gerade, Pause beim Ventilschutz", "Cooling right now, valve protection paused", "En refroidissement, protection de la vanne en pause"],
+  ["Meldet keine Temperatur, Ventilschutz nicht möglich", "Reports no temperature, valve protection not possible", "N'indique pas de température, protection de la vanne impossible"],
+  ["Es wird gerade schon ein Ventil bewegt.", "A valve is already being moved.", "Une vanne est déjà en mouvement."],
+  ["Das ist keine Sicherung von Heating Captain. Wähle die Datei, die du hier gespeichert hast.", "This is not a Heating Captain backup. Choose the file you saved here.", "Ce n'est pas une sauvegarde de Heating Captain. Choisissez le fichier enregistré ici."],
+  ["Die Sicherung stammt aus einer neueren Version. Aktualisiere zuerst Heating Captain.", "The backup comes from a newer version. Update Heating Captain first.", "La sauvegarde provient d'une version plus récente. Mettez d'abord Heating Captain à jour."],
+  ["Es gibt keinen vorherigen Stand mehr.", "There is no previous state any more.", "Il n'y a plus d'état précédent."],
+  ["Wird nicht geprüft", "Not checked", "Non vérifiée"],
+  ["Kein Messwert für die Luftfeuchte. Wähle einen Sensor aus.", "No humidity reading. Choose a sensor.", "Aucune mesure d'humidité. Choisissez un capteur."],
+  ["ohne Außentemperatur geschätzt", "estimated without outdoor temperature", "estimé sans température extérieure"],
+  ["an der Außenwand etwa {v} %", "about {v} % at the outer wall", "environ {v} % au mur extérieur"],
+  ["Automatisch erkennen", "Detect automatically", "Détecter automatiquement"],
+  ["Schimmelwarnung", "Mould warning", "Alerte moisissure"],
+  ["Schimmel wächst dort, wo warme, feuchte Luft auf eine kalte Wand trifft. Heating Captain schätzt aus Raumtemperatur, Luftfeuchte und Außentemperatur, wie feucht es an der kältesten Stelle der Außenwand ist, und warnt dich rechtzeitig mit einem Tipp zum Lüften.", "Mould grows where warm, humid air meets a cold wall. From room temperature, humidity and outdoor temperature, Heating Captain estimates how damp the coldest spot of the outer wall is and warns you in time with an airing tip.", "La moisissure apparaît là où un air chaud et humide rencontre un mur froid. À partir de la température, de l'humidité et de la température extérieure, Heating Captain estime l'humidité au point le plus froid du mur et vous prévient à temps avec un conseil d'aération."],
+  ["Vor Schimmel warnen", "Warn about mould", "Alerter en cas de risque de moisissure"],
+  ["Prüft nur und verstellt nichts. Eine Warnung kommt erst, wenn es über Stunden zu feucht ist. Kurzes Duschen löst nichts aus.", "Only checks and changes nothing. A warning only appears when it is too humid for hours. A short shower has no effect.", "Vérifie seulement, ne modifie rien. L'alerte n'apparaît que si l'humidité reste trop élevée pendant des heures. Une douche rapide ne déclenche rien."],
+  ["Wie gut ist dein Haus gedämmt?", "How well is your home insulated?", "Votre logement est-il bien isolé ?"],
+  ["Älteres Haus, kaum gedämmt", "Older house, hardly insulated", "Maison ancienne, peu isolée"],
+  ["Normal oder ich weiß es nicht", "Average or I don't know", "Moyenne ou je ne sais pas"],
+  ["Neubau oder gut gedämmt", "New or well insulated", "Neuve ou bien isolée"],
+  ["Hake die Räume an, die geprüft werden sollen. Ohne Haken werden alle Räume geprüft. Viele Thermostate messen die Luftfeuchte selbst, dann brauchst du keinen eigenen Sensor.", "Tick the rooms to check. Without a tick all rooms are checked. Many thermostats measure humidity themselves, so you need no extra sensor.", "Cochez les pièces à vérifier. Sans coche, toutes les pièces sont vérifiées. Beaucoup de thermostats mesurent eux-mêmes l'humidité, aucun capteur supplémentaire n'est alors nécessaire."],
+  ["Noch kein aktives Thermostat mit Raum.", "No active thermostat with a room yet.", "Aucun thermostat actif associé à une pièce."],
+  ["Das ist eine Schätzung und ersetzt keine Messung an der Wand. Siehst du bereits Schimmel, hole dir fachlichen Rat.", "This is an estimate and does not replace a measurement at the wall. If you already see mould, get expert advice.", "C'est une estimation qui ne remplace pas une mesure au mur. Si vous voyez déjà de la moisissure, demandez conseil à un spécialiste."],
+  ["Ventilschutz im Sommer", "Valve protection in summer", "Protection des vannes en été"],
+  ["Wird monatelang nicht geheizt, kann ein Heizungsventil festsitzen. Dann bleibt der Heizkörper im Herbst kalt. Der Ventilschutz öffnet die gewählten Ventile einmal pro Woche für ein paar Minuten und stellt danach alles zurück.", "If the heating is off for months, a valve can get stuck and the radiator stays cold in autumn. Valve protection opens the chosen valves for a few minutes once a week and then puts everything back.", "Après des mois sans chauffage, une vanne peut se bloquer et le radiateur reste froid à l'automne. La protection ouvre les vannes choisies quelques minutes par semaine, puis remet tout en place."],
+  ["Ventile einmal pro Woche bewegen", "Move valves once a week", "Actionner les vannes une fois par semaine"],
+  ["Nur für die Thermostate, die du unten anhakst. Räume auf Manuell werden ausgelassen.", "Only for the thermostats ticked below. Rooms set to Manual are skipped.", "Uniquement pour les thermostats cochés ci-dessous. Les pièces en mode manuel sont ignorées."],
+  ["Wochentag", "Weekday", "Jour de la semaine"],
+  ["Dauer (Minuten)", "Duration (minutes)", "Durée (minutes)"],
+  ["Jetzt testen", "Test now", "Tester"],
+  ["Wird gerade bewegt, bis {t}", "Being moved, until {t}", "En mouvement, jusqu'à {t}"],
+  ["Zuletzt bewegt: {t}", "Last moved: {t}", "Dernier mouvement : {t}"],
+  ["Laut Hersteller bewegen Heizkörperthermostate dieser Marke ihr Ventil selbst einmal pro Woche. Dann brauchst du den Ventilschutz hier nicht.", "According to the maker, radiator thermostats of this brand move their valve themselves once a week. Then you do not need valve protection here.", "Selon le fabricant, les têtes thermostatiques de cette marque actionnent elles-mêmes leur vanne chaque semaine. La protection est alors inutile ici."],
+  ["Fußbodenheizung: Die Stellantriebe öffnen langsam, 10 bis 15 Minuten sind hier sinnvoll.", "Underfloor heating: the actuators open slowly, 10 to 15 minutes make sense here.", "Plancher chauffant : les moteurs s'ouvrent lentement, prévoyez 10 à 15 minutes."],
+  ["Noch kein aktives Thermostat.", "No active thermostat yet.", "Aucun thermostat actif."],
+  ["Läuft die Heizung noch, wird der Heizkörper dabei kurz warm. Wähle deshalb Monate, in denen du nicht heizt. Die Ventile kommen nacheinander dran.", "If the heating still runs, the radiator gets warm briefly. So choose months when you do not heat. The valves take turns.", "Si le chauffage fonctionne encore, le radiateur chauffe brièvement. Choisissez donc des mois sans chauffage. Les vannes sont actionnées l'une après l'autre."],
+  ["Ventilschutz läuft gerade", "Valve protection is running", "Protection de la vanne en cours"],
+  ["Das Ventil öffnet jetzt für ein paar Minuten.", "The valve now opens for a few minutes.", "La vanne s'ouvre pendant quelques minutes."],
+  ["Einstellungen sichern", "Back up settings", "Sauvegarder les réglages"],
+  ["Speichert Zeitpläne, Profile, Räume, Bereiche, Automatisierungen und alle Einstellungen in einer Datei. Damit stellst du Heating Captain nach einem Fehler oder auf einem neuen Home Assistant wieder her. Am einfachsten geht das am Computer.", "Saves schedules, profiles, rooms, zones, automations and all settings to a file. Use it to restore Heating Captain after a mistake or on a new Home Assistant. It is easiest on a computer.", "Enregistre programmes, profils, pièces, zones, automatisations et tous les réglages dans un fichier. Il permet de restaurer Heating Captain après une erreur ou sur un nouveau Home Assistant. Le plus simple est de le faire sur un ordinateur."],
+  ["Sicherung speichern", "Save backup", "Enregistrer la sauvegarde"],
+  ["Sicherung auswählen", "Choose backup", "Choisir une sauvegarde"],
+  ["Letztes Einlesen rückgängig machen", "Undo last restore", "Annuler la dernière restauration"],
+  ["Das steht in der Sicherung", "Contents of the backup", "Contenu de la sauvegarde"],
+  ["Gespeichert am", "Saved on", "Enregistrée le"],
+  ["Diese Thermostate gibt es hier nicht, sie werden ausgelassen:", "These thermostats do not exist here and are skipped:", "Ces thermostats n'existent pas ici et sont ignorés :"],
+  ["Diese Räume gibt es hier nicht, sie werden ausgelassen:", "These rooms do not exist here and are skipped:", "Ces pièces n'existent pas ici et sont ignorées :"],
+  ["Deine jetzigen Einstellungen werden ersetzt. Temperaturen an den Thermostaten können sich sofort ändern, und die Freigaben für Captain Connect gelten wieder wie in der Datei. Der jetzige Stand wird aufgehoben, du kannst das Einlesen einmal rückgängig machen.", "Your current settings are replaced. Thermostat temperatures may change right away, and Captain Connect sharing is set as in the file. The current state is kept, you can undo this once.", "Vos réglages actuels sont remplacés. Les températures peuvent changer immédiatement et les partages Captain Connect redeviennent ceux du fichier. L'état actuel est conservé, vous pouvez annuler une fois."],
+  ["Jetzt einlesen", "Restore now", "Restaurer"],
+  ["Nicht enthalten sind Bilder, Benutzerrollen, das Protokoll und gelernte Werte. In der Datei stehen Namen deiner Räume und Geräte, gib sie nicht an Fremde weiter.", "Pictures, user roles, the log and learned values are not included. The file contains the names of your rooms and devices, do not share it with strangers.", "Les images, rôles, journal et valeurs apprises ne sont pas inclus. Le fichier contient les noms de vos pièces et appareils, ne le partagez pas avec des inconnus."],
+  ["Die Sicherung ist beschädigt oder wurde verändert. Es wurde nichts übernommen.", "The backup is damaged or was changed. Nothing was applied.", "La sauvegarde est endommagée ou modifiée. Rien n'a été appliqué."],
+  ["Sicherung eingelesen. Heating Captain startet kurz neu.", "Backup restored. Heating Captain restarts briefly.", "Sauvegarde restaurée. Heating Captain redémarre brièvement."],
+  ["Vorherige Einstellungen wiederhergestellt", "Previous settings restored", "Réglages précédents restaurés"],
+  ["Einstellungen aus einer Sicherung übernommen", "Settings restored from a backup", "Réglages repris d'une sauvegarde"],
+  ["Januar", "January", "Janvier"],
+  ["Februar", "February", "Février"],
+  ["März", "March", "Mars"],
+  ["April", "April", "Avril"],
+  ["Mai", "May", "Mai"],
+  ["Juni", "June", "Juin"],
+  ["Juli", "July", "Juillet"],
+  ["August", "August", "Août"],
+  ["September", "September", "Septembre"],
+  ["Oktober", "October", "Octobre"],
+  ["November", "November", "Novembre"],
+  ["Dezember", "December", "Décembre"],
+  ["Von", "From", "De"],
+  ["Bis", "To", "À"],
+];
+for (const [de, en, fr] of HC_I18N_19) { HC_I18N.en[de] = en; HC_I18N.fr[de] = fr; }
 /* 1.1 – Anthrazit-Design */
 const HC_I18N_11 = [
   ["Intelligente Heizungssteuerung für dein Zuhause", "Smart heating control for your home", "Pilotage intelligent du chauffage pour votre maison"],
@@ -984,8 +1100,8 @@ const HC_I18N_11 = [
   ["{n} Widgets auf der Startseite", "{n} widgets on the start page", "{n} widgets sur la page d'accueil"],
   ["Dashboard-Karte gestalten", "Design the dashboard card", "Personnaliser la carte du tableau de bord"],
   ["Startseite bearbeiten", "Edit start page", "Modifier la page d'accueil"],
-  ["Widgets am Griff", "Drag widgets by the handle", "Faites glisser les widgets par la poignée"],
-  ["ziehen, mit S / M / L die Breite ändern, minimieren oder entfernen. Gilt für alle Benutzer.", ", change the width with S / M / L, minimise or remove them. Applies to every user.", ", changez la largeur avec S / M / L, minimisez-les ou retirez-les. S'applique à tous les utilisateurs."],
+  ["Widgets mit der Maus anfassen und verschieben, auf dem Touchscreen am Griff", "Grab widgets with the mouse and move them, on a touchscreen use the handle", "Saisissez les widgets avec la souris et déplacez-les, sur écran tactile avec la poignée"],
+  ["ziehen. Mit S / M / L die Breite ändern, minimieren oder entfernen. Gilt für alle Benutzer.", ". Change the width with S / M / L, minimise or remove them. Applies to every user.", ". Changez la largeur avec S / M / L, minimisez-les ou retirez-les. S'applique à tous les utilisateurs."],
   ["Bearbeiten", "Edit", "Modifier"],
   ["Überschrift", "Heading", "Titre"],
   ["Untertitel", "Subtitle", "Sous-titre"],
@@ -1439,10 +1555,10 @@ const HC_SHARED_CSS = `
   /* ------------------------------------------------ Anthrazit design */
   :host([data-hc-theme="anthracite"]) {
     color-scheme: dark;
-    --primary-color: #d4d8de;
+    --primary-color: #ffb53e;
     --text-primary-color: #15171a;
-    --primary-text-color: #eceef1;
-    --secondary-text-color: #9ba2ab;
+    --primary-text-color: #f5f5f4;
+    --secondary-text-color: #afb5bf;
     --disabled-text-color: #5f666e;
     --card-background-color: #1f2226;
     --ha-card-background: #1f2226;
@@ -1461,18 +1577,18 @@ const HC_SHARED_CSS = `
     --hc-surface-3: #2f343a;
     --hc-radius: 18px;
     --hc-manual: #f59e0b;
-    --hc-heat: #fb923c;
+    --hc-heat: #ffb53e;
     --hc-ok: #4ade80;
   }
   :host([data-hc-theme="anthracite"]) .hc-seg { background: rgba(0,0,0,.25); border-color: var(--hc-line); }
-  :host([data-hc-theme="anthracite"]) .hc-seg button.on { background: linear-gradient(180deg, #e6e9ed, #c3c8cf); color: #16181b; box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6); }
+  :host([data-hc-theme="anthracite"]) .hc-seg button.on { background: linear-gradient(180deg, #ffcb71, #ffb53e); color: #16181b; box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6); }
   :host([data-hc-theme="anthracite"]) .hc-seg button.on.manual { background: linear-gradient(180deg, #fbbf24, #f59e0b); }
   :host([data-hc-theme="anthracite"]) .hc-seg.season button.on.heat { background: linear-gradient(180deg, #fdba74, #f97316); color: #1a1205; }
   :host([data-hc-theme="anthracite"]) .hc-seg.season button.on.cool { background: linear-gradient(180deg, #e2e8f0, #94a3b8); color: #0f172a; }
   :host([data-hc-theme="anthracite"]) .hc-chip { background: rgba(255,255,255,.04); }
   :host([data-hc-theme="anthracite"]) .hc-chip.on { background: #e3e6ea; color: #16181b; border-color: #e3e6ea; }
   :host([data-hc-theme="anthracite"]) .hc-select { background: rgba(0,0,0,.25); }
-  :host([data-hc-theme="anthracite"]) .hc-select option, :host([data-hc-theme="anthracite"]) select option { background: #22262b; color: #eceef1; }
+  :host([data-hc-theme="anthracite"]) .hc-select option, :host([data-hc-theme="anthracite"]) select option { background: #22262b; color: #f5f5f4; }
   :host([data-hc-theme="anthracite"]) .hc-hero { background: linear-gradient(120deg, color-mix(in srgb, var(--hc-hero, #9ca3af) 10%, #23272c) 0%, #1f2226 60%); }
   :host([data-hc-theme="anthracite"]) .hc-hero.manual { --hc-hero: var(--hc-manual); }
   :host([data-hc-theme="anthracite"]) .hc-hero.cool { --hc-hero: #94a3b8; }
@@ -1486,11 +1602,11 @@ const HC_SHARED_CSS = `
   :host([data-hc-theme="anthracite"]) .hc-room-ico { background: linear-gradient(145deg, color-mix(in srgb, var(--hc-accent) 30%, #2f343a), #24282d); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
   :host([data-hc-theme="anthracite"]) .hc-current { font-weight: 300; }
   :host([data-hc-theme="anthracite"]) .hc-target { background: rgba(0,0,0,.28); }
-  :host([data-hc-theme="anthracite"]) .hc-target button { background: #2f343a; color: #eceef1; box-shadow: 0 1px 2px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
+  :host([data-hc-theme="anthracite"]) .hc-target button { background: #2f343a; color: #f5f5f4; box-shadow: 0 1px 2px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.06); }
   :host([data-hc-theme="anthracite"]) .hc-target button:hover { background: #3a4047; }
   :host([data-hc-theme="anthracite"]) .hc-modeswitch { background: rgba(0,0,0,.25); }
   :host([data-hc-theme="anthracite"]) .hc-modeswitch.on { color: #e3e6ea; }
-  :host([data-hc-theme="anthracite"]) .hc-modeswitch.on i { background: linear-gradient(90deg, #9aa1aa, #d4d8de); }
+  :host([data-hc-theme="anthracite"]) .hc-modeswitch.on i { background: linear-gradient(90deg, #e59617, #ffb53e); }
   :host([data-hc-theme="anthracite"]) .hc-modeswitch.on i::after { background: #16181b; box-shadow: 0 0 0 2px #e3e6ea inset; }
   :host([data-hc-theme="anthracite"]) .hc-pill.auto { color: #cfd4da; background: rgba(255,255,255,.07); }
   :host([data-hc-theme="anthracite"]) .hc-pill.window { color: #67e8f9; background: rgba(103,232,249,.1); }
@@ -1500,8 +1616,26 @@ const HC_SHARED_CSS = `
   :host([data-hc-theme="anthracite"]) .hc-strip-card, :host([data-hc-theme="anthracite"]) .hc-flowcard { background: var(--hc-surface); }
   :host([data-hc-theme="anthracite"]) .hc-strip-card > ha-icon { color: #c4b5fd; }
   :host([data-hc-theme="anthracite"]) .hc-flow .box { fill: #22262b; stroke: rgba(255,255,255,.12); }
-  :host([data-hc-theme="anthracite"]) .hc-flow .room:hover .box { stroke: #d4d8de; }
+  :host([data-hc-theme="anthracite"]) .hc-flow .room:hover .box { stroke: #ffb53e; }
   @container hczones (max-width: 540px) { .hc-room-ico { display: none; } }
+  :host([data-hc-theme="light"]) {
+    color-scheme: light;
+    --primary-color: #895000; --text-primary-color: #fff;
+    --primary-text-color: #29251f; --secondary-text-color: #645e53; --disabled-text-color: #746e65;
+    --card-background-color: #fffefa; --ha-card-background: #fffefa;
+    --primary-background-color: #f7f4ed; --secondary-background-color: #f2ede2;
+    --divider-color: #e6dfd0; --hc-card: #fffefa; --hc-soft: #f6f1e7; --hc-line: #e6dfd0;
+    --hc-surface: #fffefa; --hc-surface-2: #f2ede2; --hc-surface-3: #ffebbf;
+    --hc-radius: 18px; --hc-manual: #905108; --hc-heat: #aa5200; --hc-ok: #007456;
+    --warning-color: #965100; --success-color: #007456; --error-color: #bd3629;
+    --input-fill-color: #f2ede2;
+  }
+  :host([data-hc-theme="light"]) .hc-seg button.on {
+    background: #ffb53e; color: #261b09;
+  }
+  :host([data-hc-theme="light"]) .hc-hero {
+    background: linear-gradient(140deg,#fff5df,#fffefa 55%);
+  }
   /* ---- 1.1 own colours (settings.colors, same for every user) */
   :host([data-hc-bg]) { --primary-background-color: var(--hcu-bg); }
   :host([data-hc-card]) {
@@ -1542,7 +1676,7 @@ function hcApplyColors(el, snap) {
 
 const HC_ZONE_COLORS = ["#f97316", "#a78bfa", "#f472b6", "#2dd4bf", "#eab308", "#94a3b8", "#4ade80"];
 /** Series colours for rooms in charts and gauges (anthracite design: no blue). */
-const HC_PALETTE = ["#fb923c", "#e2e8f0", "#4ade80", "#a78bfa", "#f472b6", "#facc15", "#2dd4bf", "#f87171", "#94a3b8"];
+const HC_PALETTE = ["#ffb53e", "#e2e8f0", "#4ade80", "#a78bfa", "#f472b6", "#facc15", "#2dd4bf", "#f87171", "#94a3b8"];
 
 /** Room icon from its name (used when the Home Assistant area has no icon). */
 const HC_ROOM_ICONS = [
@@ -1610,13 +1744,13 @@ function hcRoomArt(name, kind = hcArtKind(name)) {
       <rect x="120" y="16" width="16" height="46" rx="2" fill="none" stroke="#6b727b" stroke-width="2"/>${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M120 ${22 + i * 7}h16" stroke="#6b727b" stroke-width="2"/>`).join("")}<rect x="122" y="26" width="12" height="16" rx="1.5" fill="#4f7a74"/>
       ${[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `<path d="M${10 + i * 22} 0v46" stroke="#33383f" stroke-width=".8"/>`).join("")}`,
     kids: `${win(150, 12, 34, 32)}${glow(40, 30, 30, .45)}
-      ${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${18 + i * 18} ${12 + (i % 2) * 4}l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z" fill="${["#facc15", "#fb923c", "#f472b6"][i % 3]}" opacity=".8"/>`).join("")}
+      ${[0, 1, 2, 3, 4, 5].map((i) => `<path d="M${18 + i * 18} ${12 + (i % 2) * 4}l2 4 4 .5-3 3 .8 4-3.8-2-3.8 2 .8-4-3-3 4-.5z" fill="${["#facc15", "#ffb53e", "#f472b6"][i % 3]}" opacity=".8"/>`).join("")}
       <rect x="20" y="46" width="70" height="16" rx="4" fill="#e7e2da"/><rect x="20" y="56" width="70" height="18" rx="3" fill="#8a7a3c"/><rect x="16" y="38" width="6" height="38" rx="2" fill="#6b5340"/><rect x="88" y="44" width="6" height="32" rx="2" fill="#6b5340"/>
       <circle cx="118" cy="62" r="9" fill="#a0764e"/><circle cx="118" cy="49" r="7" fill="#a0764e"/><circle cx="113" cy="43" r="2.6" fill="#a0764e"/><circle cx="123" cy="43" r="2.6" fill="#a0764e"/><circle cx="118" cy="51" r="2" fill="#5c4330"/>
-      <rect x="142" y="64" width="11" height="11" rx="1.5" fill="#fb923c"/><rect x="155" y="64" width="11" height="11" rx="1.5" fill="#4ade80"/><rect x="148" y="53" width="11" height="11" rx="1.5" fill="#facc15"/>`,
+      <rect x="142" y="64" width="11" height="11" rx="1.5" fill="#ffb53e"/><rect x="155" y="64" width="11" height="11" rx="1.5" fill="#4ade80"/><rect x="148" y="53" width="11" height="11" rx="1.5" fill="#facc15"/>`,
     office: `<rect x="16" y="14" width="54" height="4" fill="#6b5340"/><rect x="16" y="32" width="54" height="4" fill="#6b5340"/>${[0, 1, 2, 3, 4, 5].map((i) => `<rect x="${18 + i * 6}" y="${4 + (i % 3)}" width="4.5" height="${10 - (i % 3)}" fill="${["#8a5a44", "#6e7681", "#8a7a3c"][i % 3]}"/>`).join("")}${plant(58, 22)}
       ${glow(150, 36, 26, .5)}<path d="M146 50l8-14 6 4" stroke="#9aa1aa" stroke-width="2" fill="none"/><path d="M156 36l8-4 2 6z" fill="#ffcf8a"/>
-      <rect x="70" y="24" width="56" height="32" rx="2" fill="#15171a" stroke="#555b63" stroke-width="2"/><rect x="73" y="27" width="50" height="26" rx="1" fill="#2a2620"/><path d="M78 46l8-8 6 5 9-11 8 9" stroke="#fb923c" stroke-width="1.5" fill="none"/>
+      <rect x="70" y="24" width="56" height="32" rx="2" fill="#15171a" stroke="#555b63" stroke-width="2"/><rect x="73" y="27" width="50" height="26" rx="1" fill="#2a2620"/><path d="M78 46l8-8 6 5 9-11 8 9" stroke="#ffb53e" stroke-width="1.5" fill="none"/>
       <path d="M98 56v6" stroke="#555b63" stroke-width="3"/><rect x="40" y="62" width="130" height="5" rx="2" fill="#7a5f49"/><path d="M48 67v11M162 67v11" stroke="#6b5340" stroke-width="3"/>`,
     hall: `${win(150, 14, 30, 34)}${rad(150, 54, 30)}${lamp(100, 24)}
       <rect x="20" y="16" width="34" height="60" rx="2" fill="#3b4047" stroke="#555b63" stroke-width="2"/><circle cx="48" cy="48" r="2" fill="#c9a26b"/>
@@ -1649,7 +1783,12 @@ function hcImageUrl(hass, name, onLoad) {
 }
 
 /** Design: "anthracite" (own dark look, default) or "ha" (follow the Home Assistant theme). */
-const hcTheme = (snap) => (snap?.settings?.theme === "ha" ? "ha" : "anthracite");
+const hcTheme = (snap) => {
+  const mode = appearance();
+  if (mode === "light") return "light";
+  if (mode === "dark") return "anthracite";
+  return snap?.settings?.theme === "ha" ? "ha" : "anthracite";
+};
 
 /** Ring gauge (0–100 %) with text in the middle. */
 function hcRing(pct, color, opts = {}) {
@@ -1737,6 +1876,8 @@ function hcRoomTile(room, snap, opts = {}) {
       </div>
     </div>
     <div class="hc-state">${pill}${next ? `<span class="hc-next">${hcEsc(next)}</span>` : ""}</div>
+    ${room.thermostats.length===1 && first?.insight?.points?.length>1 ? `<div style="height:25px;margin:6px 0" title="Temperaturverlauf">${hcSpark(first.insight.points,"var(--primary-color)")}</div>
+    <small>${first.insight.drop?"Temperaturabfall · ":""}${first.insight.valve!=null?"Ventil "+first.insight.valve+" % ":""}${first.insight.eta>0 && first.insight.heating && !first.insight.issue && !first.insight.drop?"≈ "+first.insight.eta+" min":""}</small>`:""}
     ${curve ? `<div class="hc-curve">${hcStripSvg(week, today, { height: 6 })}</div>` : ""}
   </div>`;
 }
@@ -2303,11 +2444,13 @@ class HeatingCaptainCard extends HTMLElement {
   }
 
   connectedCallback() {
+    this._stopAppearance = observeAppearance(() => this.setAttribute("data-hc-theme", hcTheme(this._snap)));
     if (this._hass && !this._unsub) this._connect();
     this._timer = setInterval(() => this._load(), 60000);
   }
 
   disconnectedCallback() {
+    this._stopAppearance?.();
     clearInterval(this._timer);
     if (this._unsub) this._unsub.then((u) => u && u()).catch(() => {});
     this._unsub = null;
@@ -2420,6 +2563,11 @@ class HeatingCaptainCard extends HTMLElement {
         ha-card { padding: 0; background: transparent; border: 0; box-shadow: none; }
         :host([data-hc-theme="anthracite"]) ha-card { display: block; padding: 12px; border-radius: 20px; color: var(--primary-text-color);
           background: radial-gradient(120% 80% at 100% 0%, #2a2e34 0%, transparent 55%), linear-gradient(160deg, #1d2024, #15171a); border: 1px solid rgba(255,255,255,.06); box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+        :host([data-hc-theme="light"]) ha-card {
+          display: block; padding: 12px; border-radius: 20px; color: var(--primary-text-color);
+          background: linear-gradient(145deg,#fffefa,#f7f4ed); border: 1px solid var(--hc-line);
+          box-shadow: 0 5px 16px #67450b0d;
+        }
         :host([data-hc-card]) ha-card { background: var(--hcu-card); color: var(--primary-text-color); }
         :host([data-hc-bg]:not([data-hc-card])) ha-card { background: var(--hcu-bg); }
         .title { font-size: 18px; font-weight: 600; margin: 2px; display: flex; align-items: center; gap: 8px; }

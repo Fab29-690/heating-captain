@@ -33,8 +33,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m compileall -q custom_components
+      - run: python -m unittest discover -s tests
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - run: node --check custom_components/heating_captain/frontend/heating-captain-panel.js
       - run: node --check custom_components/heating_captain/frontend/heating-captain-card.js
+      - run: node --test tests/panel-settings.mjs

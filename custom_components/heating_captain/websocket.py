@@ -29,6 +29,8 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_save_thermostat,
         ws_copy_schedule,
         ws_save_settings,
+        ws_connect_accept,
+        ws_connect_follow,
         ws_set_zone_mode,
         ws_set_zone_profile,
         ws_save_zone,
@@ -45,6 +47,11 @@ def async_register_websocket(hass: HomeAssistant) -> None:
         ws_clear_events,
         ws_save_users,
         ws_set_image,
+        ws_export_backup,
+        ws_check_backup,
+        ws_import_backup,
+        ws_undo_import,
+        ws_run_valve,
     ):
         websocket_api.async_register_command(hass, handler)
 
@@ -58,12 +65,13 @@ def _hub(hass: HomeAssistant):
 ADMIN_COMMANDS = {
     "save_profile", "delete_profile", "save_thermostat", "copy_schedule", "save_settings", "save_zone",
     "delete_zone", "move_zone", "set_area_floor", "save_floor", "save_zone_options", "save_rules",
-    "save_users", "clear_events", "set_image",
+    "save_users", "clear_events", "set_image", "connect_accept", "connect_follow",
+    "export_backup", "check_backup", "import_backup", "undo_import", "run_valve",
 }
 
 
 def _run(func):
-    """Wrap a mutating command: resolve hub, map errors, reply with the new snapshot."""
+    """Wrap a command: resolve hub, map errors, reply with its own result or the new snapshot."""
 
     async def wrapper(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
         hub = _hub(hass)
@@ -80,11 +88,11 @@ def _run(func):
             connection.send_error(msg["id"], "unauthorized", "Home Assistant administrator required")
             return
         try:
-            await func(hub, msg)
+            result = await func(hub, msg)
         except (ValueError, ScheduleError, vol.Invalid) as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return
-        connection.send_result(msg["id"], hub.snapshot(connection.user))
+        connection.send_result(msg["id"], hub.snapshot(connection.user) if result is None else result)
 
     return wrapper
 
@@ -158,12 +166,13 @@ async def ws_set_room_profile(hub, msg):
         vol.Optional("max_temp"): vol.Any(None, vol.Coerce(float)),
         vol.Optional("boost_minutes"): vol.Coerce(int),
         vol.Optional("boost_temp"): vol.Any(None, vol.Coerce(float)),
+        vol.Optional("humidity_entity"): vol.Any(None, str),
     }
 )
 @websocket_api.async_response
 @_run
 async def ws_save_room_options(hub, msg):
-    changes = {k: msg[k] for k in ("off", "min_temp", "max_temp", "boost_minutes", "boost_temp") if k in msg}
+    changes = {k: msg[k] for k in ("off", "min_temp", "max_temp", "boost_minutes", "boost_temp", "humidity_entity") if k in msg}
     await hub.async_save_room_options(msg.get("area_id"), changes)
 
 
@@ -243,6 +252,24 @@ async def ws_copy_schedule(hub, msg):
 @_run
 async def ws_save_settings(hub, msg):
     await hub.async_save_settings(msg["settings"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/connect_accept", vol.Required("signature"): str, vol.Required("accepted"): bool}
+)
+@websocket_api.async_response
+@_run
+async def ws_connect_accept(hub, msg):
+    await hub.async_accept_deviation(msg["signature"], msg["accepted"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/connect_follow", vol.Required("on"): bool, vol.Required("map"): {str: str}}
+)
+@websocket_api.async_response
+@_run
+async def ws_connect_follow(hub, msg):
+    await hub.async_follow_house(msg["on"], msg["map"])
 
 
 @websocket_api.websocket_command(
@@ -404,3 +431,37 @@ async def ws_save_users(hub, msg):
 @_run
 async def ws_set_image(hub, msg):
     await hub.async_set_image(msg["target"], msg.get("data"))
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/export_backup"})
+@websocket_api.async_response
+@_run
+async def ws_export_backup(hub, msg):
+    return hub.export_backup()
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/check_backup", vol.Required("file"): dict})
+@websocket_api.async_response
+@_run
+async def ws_check_backup(hub, msg):
+    return hub.check_backup(msg["file"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/import_backup", vol.Required("file"): dict})
+@websocket_api.async_response
+@_run
+async def ws_import_backup(hub, msg):
+    await hub.async_import_backup(msg["file"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/undo_import"})
+@websocket_api.async_response
+@_run
+async def ws_undo_import(hub, msg):
+    await hub.async_undo_import()
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/run_valve", vol.Required("entity_id"): str})
+@websocket_api.async_response
+@_run
+async def ws_run_valve(hub, msg):
+    await hub.async_run_valve(msg["entity_id"])

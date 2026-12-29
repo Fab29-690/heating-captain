@@ -1,0 +1,9 @@
+{
+  "plugin_id": "shutter_captain",
+  "plugin_version": "2.3.0",
+  "connect_version": "3.0",
+  "status": "ready",
+  "capabilities": [
+    "shutter.state"
+  ]
+}

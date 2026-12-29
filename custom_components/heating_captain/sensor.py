@@ -57,7 +57,23 @@ class TargetSensor(HeatingCaptainEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         st = self.hub.status(self.climate_id)
         nxt = st["next"] or {}
+        solar = {}
+        if self.hub.settings.get("connect_predict") and self.hub.settings.get("captain_connect"):
+            sky = self.hub._solar_summary(self.climate_id) or {}
+            solar = {
+                "solar_baseline": self.hub._solar_baseline.get(self.climate_id)
+                if st["reason"] == "solar" else None,
+                "solar_sun_in": sky.get("sun_in"),
+                "solar_low": sky.get("low"),
+                "solar_sunny": sky.get("sunny"),
+                "solar_windows": sky.get("windows", 0),
+            }
         return {
+            **solar,
+            "control_reason": st["reason"],
+            "applied_temperature": st["applied"],
+            "window_state": st["window_state"],
+            "schedule_offset": st["offset"],
             "climate_entity": self.climate_id,
             "area_id": st["area_id"],
             "mode": st["mode"],

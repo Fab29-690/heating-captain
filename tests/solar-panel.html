@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><pre>Running</pre><script type=module>
+const result=document.querySelector("pre");
+try{
+  await import("../custom_components/heating_captain/frontend/heating-captain-panel.js");
+  const p=document.createElement("heating-captain-panel");
+  await p._ready;
+  p._hass={states:{}};
+  p._role=()=>"admin";p._roomSensors=()=>[];p._name=()=>"Küche";
+  p._energyNums=()=>({today:10});p._ePrice=()=>({value:0.31});
+  const settings={captain_connect:true,connect_predict:true,connect_learn:true,connect_dashboard:true};
+  p._snap={settings,thermostats:[{enabled:true,entity_id:"climate.test",applied:20.5,reason:"solar",
+    solar:{sun_in:40,low:12,high:18,rate:0.7,samples:4,shade:32,night:10,gain:2},insight:{load:10}}]};
+  p._snap.connect_network=[{plugin_id:"shutter_captain",plugin_version:"2.3.0",connect_version:"3.0",
+    capabilities:["shutter.state"],status:"connected",rooms:[{area_id:"living",devices:["cover.front","id".repeat(32)]}]}];
+  p._snap.connect_analysis=[{area_id:"living",entity_id:"climate.test",covers:["cover.front"],mode:"heat",
+    current:20,target:21,planned:22,profile:"comfort",reason:"schedule",model:{eta:30,loss_w:240},solar:{proposed:20.5}}];
+  let count=0;
+  for(const lang of ["de","en"])for(const size of [320,768,1280]){
+    const box=document.createElement("div");
+    box.style.width=size+"px";document.body.append(box);
+    p.H={...p.H,lang:()=>lang};
+    box.innerHTML=p._connectPage();
+    if(!box.textContent.includes(lang==="de"?"Verbunden":"Connected"))throw Error("connect network");
+    if(!box.textContent.includes(lang==="de"?"Aufheizzeit":"Warm-up"))throw Error("thermal");
+    if(box.scrollWidth>size+1||!box.textContent.includes("32 min")||!box.textContent.includes("40 min")||
+      !box.textContent.includes("€")||!box.querySelector("[data-intel=connect_predict]")?.checked)throw Error(lang+" "+size);
+    box.remove();count++;
+  }
+  settings.captain_connect=false;p._snap.thermostats[0].solar=null;
+  if(p._connectPage().includes("32 min"))throw Error("disabled");
+  result.textContent="OK "+count+" layouts + disabled";
+}catch(e){result.textContent=e.stack}
+</script>

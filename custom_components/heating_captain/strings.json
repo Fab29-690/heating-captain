@@ -89,5 +89,23 @@
       "name": "Re-apply",
       "description": "Immediately sends the current targets to all thermostats in automatic."
     }
+  },
+  "issues": {
+    "connect_device_area": {
+      "title": "Room of {subject} is stored differently",
+      "description": "The plugins store different values:\n\n{values}\n\nJoint automation is paused for this device. Each plugin keeps running on its own.\n\nAlign the value in one plugin, or confirm it there under Captain Connect → Differences with “This is intended”."
+    },
+    "connect_room_floor": {
+      "title": "Floor of {subject} is stored differently",
+      "description": "The plugins store different values:\n\n{values}\n\nThis is for information only, nothing is paused.\n\nAlign the value in one plugin, or confirm it there under Captain Connect → Differences with “This is intended”."
+    },
+    "connect_window_azimuth": {
+      "title": "Window orientation of {subject} is stored differently",
+      "description": "The plugins store different values:\n\n{values}\n\nJoint automation is paused for this device. Each plugin keeps running on its own.\n\nAlign the value in one plugin, or confirm it there under Captain Connect → Differences with “This is intended”."
+    },
+    "connect_cover_thermostat": {
+      "title": "Thermostat for {subject} is stored differently",
+      "description": "The plugins store different values:\n\n{values}\n\nJoint automation is paused for this device. Each plugin keeps running on its own.\n\nAlign the value in one plugin, or confirm it there under Captain Connect → Differences with “This is intended”."
+    }
   }
 }

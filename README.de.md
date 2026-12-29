@@ -5,6 +5,9 @@
 **Wochenpläne, Profile, Automatisierungen und Energiestatistik für jedes Thermostat in Home Assistant –
 alles in einem Seitenleisten-Panel, ohne YAML.**
 
+Unter **Captain Connect** können Administratoren die [Raumfreigabe für Connect 3.0](docs/CAPTAIN-CONNECT.md) zusätzlich aktivieren.
+Sie teilt Istwert, Sollwert und Heizaktivität aller aktivierten Thermostate mit gültigem Bereich lokal. Die Freigabe ist anfangs aus.
+
 🇬🇧 [English version](README.md)
 
 ### ▶️ Erklärvideo (2 Min.)
@@ -31,6 +34,7 @@ alles in einem Seitenleisten-Panel, ohne YAML.**
 | **Energie & Statistik** | Strom-, Gas-, Öl- und Wärmezähler, Preis je kWh (fest oder aus einer Entität), Tages- bis Jahresverbrauch, Kosten und COP. |
 | **Automatisierungen** | Regel-Editor ohne Programmierung (z. B. *Temperatur unterschritten → Komfort*) und Aktionen für eigene Home-Assistant-Automationen. |
 | **Meldungen** | Warnungen, Fehler und Ereignisse deiner Heizung, optional an einen Benachrichtigungsdienst. |
+| **Schutz & Sicherung** | Schimmelwarnung je Raum mit Tipp zum Lüften, Ventilschutz im Sommer und eine Sicherung aller Einstellungen als Datei. Die beiden Schutzfunktionen sind zunächst aus. |
 | **Karte** | Eine Lovelace-Karte (`custom:heating-captain-card`) für deine Dashboards. |
 
 Oberfläche auf Deutsch, Englisch und Französisch, helles und dunkles Design.

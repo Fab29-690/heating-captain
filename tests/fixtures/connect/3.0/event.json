@@ -1,0 +1,12 @@
+{
+  "schema_version": "3.0",
+  "source": "shutter_captain",
+  "timestamp": "2026-12-17T09:00:00+00:00",
+  "area_ids": [
+    "living"
+  ],
+  "changed_capabilities": [
+    "shutter.state"
+  ],
+  "correlation_id": "example"
+}

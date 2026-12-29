@@ -52,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HeatingCaptainConfigEntr
     entry.runtime_data = hub
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await _async_register_panel(hass)
+    hub.captain_connect.start()
     return True
 
 

@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Captain Connect 3.0",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/manifest"
+    },
+    {
+      "$ref": "#/$defs/snapshot"
+    },
+    {
+      "$ref": "#/$defs/event"
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+    },
+    "utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "T.*(Z|\\+00:00)$"
+    },
+    "capability": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/capability"
+      },
+      "maxItems": 256,
+      "uniqueItems": true
+    },
+    "manifest": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {
+          "$ref": "#/$defs/id"
+        },
+        "plugin_version": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^\\d+(\\.\\d+)*([-+.]?[A-Za-z][A-Za-z0-9.-]*)?$"
+        },
+        "connect_version": {
+          "const": "3.0"
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "connected",
+            "limited",
+            "not_loaded",
+            "error",
+            "incompatible",
+            "permission_required"
+          ]
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        }
+      },
+      "required": [
+        "plugin_id",
+        "plugin_version",
+        "connect_version",
+        "status",
+        "capabilities"
+      ]
+    },
+    "event": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "3.0"
+        },
+        "source": {
+          "$ref": "#/$defs/id"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/utc"
+        },
+        "area_ids": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "changed_capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "correlation_id": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "schema_version",
+        "source",
+        "timestamp",
+        "area_ids",
+        "changed_capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "3.0"
+        },
+        "plugin_id": {
+          "$ref": "#/$defs/id"
+        },
+        "generated_at": {
+          "$ref": "#/$defs/utc"
+        },
+        "rooms": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/room"
+          }
+        }
+      },
+      "required": [
+        "schema_version",
+        "plugin_id",
+        "generated_at",
+        "rooms"
+      ]
+    },
+    "room": {
+      "type": "object",
+      "properties": {
+        "area_id": {
+          "$ref": "#/$defs/id"
+        },
+        "floor_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "capabilities": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/capability"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {"$ref": "#/$defs/sample"},
+                {"$ref": "#/$defs/namedSample"}
+              ]
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "required": [
+        "area_id",
+        "floor_id",
+        "capabilities"
+      ]
+    },
+    "namedSample": {
+      "type": "object",
+      "minProperties": 2,
+      "required": ["source"],
+      "properties": {
+        "source": {
+          "type": "object",
+          "required": ["area_id", "entity_id", "device_id"],
+          "properties": {
+            "area_id": {"$ref": "#/$defs/id"},
+            "entity_id": {"$ref": "#/$defs/source/properties/entity_id"},
+            "device_id": {"$ref": "#/$defs/source/properties/device_id"},
+            "entity_registry_id": {"$ref": "#/$defs/source/properties/entity_registry_id"}
+          }
+        }
+      },
+      "additionalProperties": {"$ref": "#/$defs/reading"}
+    },
+    "reading": {
+      "type": "object",
+      "required": ["observed_at", "unit", "value", "quality", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "observed_at": {"$ref": "#/$defs/sample/properties/measured_at"},
+        "unit": {"$ref": "#/$defs/sample/properties/unit"},
+        "kind": {"$ref": "#/$defs/sample/properties/kind"},
+        "quality": {"$ref": "#/$defs/sample/properties/quality"},
+        "value": {"$ref": "#/$defs/sample/properties/value"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"quality": {"const": "ok"}}},
+          "then": {"properties": {"observed_at": {"$ref": "#/$defs/utc"}, "value": {"not": {"type": "null"}}}},
+          "else": {"properties": {"value": {"type": "null"}}}
+        },
+        {
+          "if": {"properties": {"value": {"type": "number"}}},
+          "then": {"properties": {"unit": {"type": "string"}}}
+        }
+      ]
+    },
+    "sample": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 48
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "measured",
+            "calculated",
+            "estimated",
+            "requested"
+          ]
+        },
+        "quality": {
+          "enum": [
+            "ok",
+            "stale",
+            "unavailable"
+          ]
+        },
+        "measured_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/utc"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number",
+              "exclusiveMinimum": -1e20,
+              "exclusiveMaximum": 1e20
+            }
+          ]
+        }
+      },
+      "required": [
+        "source",
+        "unit",
+        "kind",
+        "quality",
+        "measured_at",
+        "value"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "quality": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "value": {
+                "not": {
+                  "type": "null"
+                }
+              },
+              "measured_at": {
+                "$ref": "#/$defs/utc"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "value": {
+                "type": "number"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "unit": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "plugin_id": {
+          "$ref": "#/$defs/id"
+        },
+        "config_entry_id": {
+          "$ref": "#/$defs/id"
+        },
+        "area_id": {
+          "$ref": "#/$defs/id"
+        },
+        "floor_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entity_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\w+\\.\\w+$",
+              "maxLength": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entity_registry_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "device_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "plugin_id",
+        "config_entry_id",
+        "area_id",
+        "floor_id",
+        "entity_id",
+        "entity_registry_id",
+        "device_id"
+      ]
+    }
+  }
+}
